@@ -1,0 +1,418 @@
+"""Form handling for the RSA and hybrid pages."""
+
+from __future__ import annotations
+
+from encrydecry.cipher import (
+    CipherError,
+    KeyStatus,
+    decode_text,
+    decrypt,
+    derive_keys,
+    encode_text,
+    encrypt,
+)
+from encrydecry.hybrid import (
+    DIM,
+    EXAMPLE,
+    SCALE,
+    HybridError,
+    decrypt_ciphertext,
+    format_vector,
+    parse_vector,
+    run_experiment,
+)
+
+HISTORY_LIMIT = 12
+
+
+def blank_rsa() -> dict:
+    return {
+        "p": "",
+        "q": "",
+        "e": "",
+        "mode": "number",
+        "message": "",
+        "cipher": "",
+        "n": None,
+        "phi": None,
+        "d": None,
+        "status": "Enter two primes and a public exponent, or load the tiny example.",
+        "guide": "Choose Number or Text, then type a message.",
+        "guide_state": "info",
+        "result": "Press Tiny example, or type p, q, and e.",
+        "result_ok": None,
+        "history": [],
+    }
+
+
+def blank_hybrid() -> dict:
+    return {
+        "prime": "",
+        "a": "",
+        "b": "",
+        "c": "",
+        "d": "",
+        "x1": "",
+        "x2": "",
+        "k": "",
+        "bound": "",
+        "cipher": "",
+        "result": "Load the example, then run a round-trip.",
+        "result_ok": None,
+        "report": None,
+        "history": [],
+    }
+
+
+def handle_rsa(form: dict, state: dict) -> dict:
+    state = dict(state or blank_rsa())
+    state["history"] = list(state.get("history") or [])
+    action = form.get("action", "")
+
+    if action == "example":
+        state.update(
+            p="3",
+            q="11",
+            e="3",
+            mode="number",
+            message="5",
+            cipher="",
+            result="Tiny example loaded. Press Encrypt. 5 should become 26.",
+            result_ok=None,
+        )
+        _apply_keys(state, 3, 11, 3)
+        state["guide"] = "5 fits in n = 33."
+        state["guide_state"] = "ok"
+        return state
+
+    mode = "text" if form.get("mode") == "text" else "number"
+    state["mode"] = mode
+    state["p"] = form.get("p", "")
+    state["q"] = form.get("q", "")
+    state["e"] = form.get("e", "")
+    state["message"] = form.get("message", "")
+    state["cipher"] = form.get("cipher", "")
+
+    parsed, errors = _parse_keys(state["p"], state["q"], state["e"])
+    if errors:
+        state["guide"] = " · ".join(errors)
+        state["guide_state"] = "bad"
+        state["result"] = " · ".join(errors)
+        state["result_ok"] = False
+        _remember(state, f"{action or 'check'}  fail: {state['result']}")
+        return state
+
+    p, q, e = parsed
+    keys = _apply_keys(state, p, q, e)
+    guide, guide_state, message_int = _message_status(mode, state["message"], keys.n)
+    state["guide"] = guide
+    state["guide_state"] = guide_state
+
+    if action == "encrypt":
+        _rsa_encrypt(state, e, keys, message_int, guide, guide_state)
+    elif action == "decrypt":
+        _rsa_decrypt(state, keys)
+    elif action == "roundtrip":
+        _rsa_round_trip(state, e, keys, message_int, guide, guide_state)
+    elif guide_state == "bad":
+        state["cipher"] = ""
+        state["result"] = "Can't encrypt this message yet."
+        state["result_ok"] = False
+    elif guide_state == "ok":
+        state["result"] = "Press Encrypt."
+        state["result_ok"] = None
+    return state
+
+
+def handle_hybrid(form: dict, state: dict) -> dict:
+    state = dict(state or blank_hybrid())
+    state["history"] = list(state.get("history") or [])
+    state["report"] = None
+    action = form.get("action", "")
+
+    if action == "example":
+        state.update({key: str(value) for key, value in EXAMPLE.items()})
+        state["cipher"] = ""
+        state["result"] = "Example loaded. Press Round-trip to see each step."
+        state["result_ok"] = None
+        return state
+
+    for key in ("prime", "a", "b", "c", "d", "x1", "x2", "k", "bound", "cipher"):
+        state[key] = form.get(key, "")
+
+    try:
+        values = _hybrid_values(state)
+    except HybridError as err:
+        state["result"] = str(err)
+        state["result_ok"] = False
+        _remember(state, f"{action or 'check'}  fail: {err}")
+        return state
+
+    if action == "decrypt":
+        _hybrid_decrypt(state, values)
+        return state
+
+    try:
+        report = run_experiment(**values)
+    except HybridError as err:
+        state["result"] = str(err)
+        state["result_ok"] = False
+        _remember(state, f"{action or 'check'}  fail: {err}")
+        return state
+
+    state["report"] = _report_view(report)
+    state["cipher"] = format_vector(report.ciphertext)
+    if action == "roundtrip":
+        state["result"] = report.note
+        state["result_ok"] = report.matched
+        _remember(state, f"round-trip  {report.note}")
+    else:
+        state["result"] = f"Encrypted the pair {report.start} to a {DIM}-vector."
+        state["result_ok"] = True
+        _remember(state, f"encrypt  {report.start} -> {report.final_pair}")
+    return state
+
+
+def _parse_keys(p_text: str, q_text: str, e_text: str) -> tuple[tuple[int, int, int] | None, list[str]]:
+    errors: list[str] = []
+    values: dict[str, int] = {}
+    for name, text in (("p", p_text), ("q", q_text), ("e", e_text)):
+        value, error = _parse_int(text, name)
+        if error:
+            errors.append(error)
+        else:
+            assert value is not None
+            values[name] = value
+    if errors:
+        return None, errors
+    return (values["p"], values["q"], values["e"]), []
+
+
+def _parse_int(text: str, name: str) -> tuple[int | None, str | None]:
+    stripped = text.strip()
+    if stripped == "":
+        return None, f"{name} is required"
+    try:
+        return int(stripped, 10), None
+    except ValueError:
+        return None, f"{name} must be an integer"
+
+
+def _apply_keys(state: dict, p: int, q: int, e: int) -> KeyStatus:
+    keys = derive_keys(p, q, e)
+    state["n"] = keys.n
+    state["phi"] = keys.phi
+    state["d"] = keys.d
+    if keys.ok and keys.n is not None:
+        state["status"] = (
+            f"n = {keys.n}    private d = {keys.d}    φ(n) = {keys.phi}\n"
+            f"Ready. A number from 0 to {keys.n - 1} can be encrypted."
+        )
+    else:
+        state["status"] = (
+            f"n = {_show(keys.n)}    private d = {_show(keys.d)}    φ(n) = {_show(keys.phi)}\n"
+            f"{keys.status_line()}"
+        )
+    state["keys_ok"] = keys.ok
+    state["issues"] = list(keys.issues)
+    return keys
+
+
+def _message_status(mode: str, plain: str, n: int | None) -> tuple[str, str, int | None]:
+    if n is None:
+        return "n is not available yet.", "bad", None
+    if mode == "text":
+        if plain == "":
+            return f"Type some text. With n = {n}, only a very small message will fit.", "info", None
+        value = int.from_bytes(plain.encode("utf-8"), "big") if plain else 0
+        if value < n:
+            return "This text fits.", "ok", value
+        if value.bit_length() <= 80:
+            return (
+                f"This text is the number {value}, which is not smaller than n = {n}. "
+                f"Switch to Number (0 to {n - 1}), or choose larger primes.",
+                "bad",
+                None,
+            )
+        return (
+            f"This text does not fit in n = {n}. "
+            "Words are stored as one number that must be smaller than n, and this is much larger. "
+            f"Switch to Number (0 to {n - 1}), or use larger primes such as 251 and 257 for a short word.",
+            "bad",
+            None,
+        )
+    text = plain.strip()
+    if text == "":
+        return f"Enter a whole number from 0 to {n - 1}.", "info", None
+    try:
+        value = int(text, 10)
+    except ValueError:
+        return "Use digits only in Number mode, or switch to Text.", "bad", None
+    if value < 0 or value >= n:
+        return f"{value} does not fit. Use a number from 0 to {n - 1}.", "bad", None
+    return f"{value} fits in n = {n}.", "ok", value
+
+
+def _rsa_encrypt(state: dict, e: int, keys: KeyStatus, message: int | None, guide: str, guide_state: str) -> None:
+    if keys.n is None or guide_state != "ok" or message is None:
+        state["cipher"] = ""
+        state["result"] = guide
+        state["result_ok"] = False
+        _remember(state, f"encrypt  fail: {guide}")
+        return
+    try:
+        ciphertext = encrypt(message, e, keys.n)
+    except CipherError as err:
+        state["cipher"] = ""
+        state["result"] = str(err)
+        state["result_ok"] = False
+        _remember(state, f"encrypt  fail: {err}")
+        return
+    state["cipher"] = str(ciphertext)
+    sentence = f"Encrypted {_flat(state['message'])} → {ciphertext}."
+    _finish_rsa(state, "encrypt", sentence, keys.ok, f"{_flat(state['message'])} -> {ciphertext}")
+
+
+def _rsa_decrypt(state: dict, keys: KeyStatus) -> None:
+    if keys.n is None or keys.d is None:
+        state["result"] = "There is no private key d, so this cannot be opened."
+        state["result_ok"] = False
+        _remember(state, "decrypt  fail: no private exponent")
+        return
+    try:
+        ciphertext = int(state["cipher"].strip(), 10)
+        message = decrypt(ciphertext, keys.d, keys.n)
+        recovered = decode_text(message) if state["mode"] == "text" else str(message)
+    except (CipherError, ValueError) as err:
+        text = str(err) if isinstance(err, CipherError) else "The ciphertext has to be a whole number."
+        state["result"] = text
+        state["result_ok"] = False
+        _remember(state, f"decrypt  fail: {text}")
+        return
+    state["message"] = recovered
+    sentence = f"Decrypted {ciphertext} → {_flat(recovered)}."
+    _finish_rsa(state, "decrypt", sentence, keys.ok, f"{ciphertext} -> {_flat(recovered)}")
+
+
+def _rsa_round_trip(
+    state: dict,
+    e: int,
+    keys: KeyStatus,
+    message: int | None,
+    guide: str,
+    guide_state: str,
+) -> None:
+    if keys.n is None or keys.d is None:
+        state["result"] = "There is no private key d, so a round-trip cannot run."
+        state["result_ok"] = False
+        _remember(state, "round-trip  fail: no private exponent")
+        return
+    if guide_state != "ok" or message is None:
+        state["cipher"] = ""
+        state["result"] = guide
+        state["result_ok"] = False
+        _remember(state, f"round-trip  fail: {guide}")
+        return
+    try:
+        ciphertext = encrypt(message, e, keys.n)
+        recovered_int = decrypt(ciphertext, keys.d, keys.n)
+        if state["mode"] == "text":
+            recovered = decode_text(recovered_int)
+            matched = recovered == state["message"]
+        else:
+            recovered = str(recovered_int)
+            matched = recovered_int == message
+    except CipherError as err:
+        state["cipher"] = ""
+        state["result"] = str(err)
+        state["result_ok"] = False
+        _remember(state, f"round-trip  fail: {err}")
+        return
+    state["cipher"] = str(ciphertext)
+    if matched:
+        sentence = f"Round-trip matched. {_flat(state['message'])} → {ciphertext} → {_flat(recovered)}."
+    else:
+        sentence = f"Round-trip did not match. It came back as {_flat(recovered)}."
+    _finish_rsa(state, "round-trip", sentence, matched and keys.ok, f"{_flat(state['message'])} -> {ciphertext} -> {_flat(recovered)}")
+    if matched and not keys.ok:
+        state["result"] = f"{sentence} Keys are not valid: {'; '.join(keys.issues)}"
+        state["result_ok"] = False
+
+
+def _finish_rsa(state: dict, action: str, sentence: str, ok: bool, detail: str) -> None:
+    if ok:
+        state["result"] = sentence
+        state["result_ok"] = True
+        _remember(state, f"{action}  {detail}  ok")
+        return
+    issues = "; ".join(state.get("issues") or [])
+    state["result"] = f"{sentence} Keys are not valid: {issues}" if issues else sentence
+    state["result_ok"] = False
+    _remember(state, f"{action}  {detail}  fail: {issues or sentence}")
+
+
+def _hybrid_values(state: dict) -> dict:
+    names = ("prime", "a", "b", "c", "d", "x1", "x2", "k", "bound")
+    values = {}
+    for name in names:
+        value, error = _parse_int(state[name], name)
+        if error or value is None:
+            raise HybridError(error or f"{name} is required")
+        values[name] = value
+    return values
+
+
+def _hybrid_decrypt(state: dict, values: dict) -> None:
+    try:
+        ciphertext = parse_vector(state["cipher"])
+        pair = decrypt_ciphertext(
+            values["prime"],
+            values["a"],
+            values["b"],
+            values["c"],
+            values["d"],
+            values["k"],
+            ciphertext,
+        )
+    except HybridError as err:
+        state["result"] = str(err)
+        state["result_ok"] = False
+        _remember(state, f"decrypt  fail: {err}")
+        return
+    state["result"] = f"Decrypted to the pair {pair[0]}, {pair[1]}."
+    state["result_ok"] = True
+    _remember(state, f"decrypt  -> {pair}")
+
+
+def _report_view(report) -> dict:
+    return {
+        "start": f"{report.start[0]}, {report.start[1]}",
+        "steps": [f"{left}, {right}" for left, right in report.steps],
+        "steps_hidden": report.steps_hidden,
+        "final_pair": f"{report.final_pair[0]}, {report.final_pair[1]}",
+        "secret": format_vector(report.secret),
+        "lattice": format_vector(report.lattice),
+        "noise": format_vector(report.noise),
+        "ciphertext": format_vector(report.ciphertext),
+        "recovered_secret": format_vector(report.recovered_secret),
+        "recovered_pair": f"{report.recovered_pair[0]}, {report.recovered_pair[1]}",
+        "matched": report.matched,
+        "note": report.note,
+        "scale": SCALE,
+        "dim": DIM,
+    }
+
+
+def _remember(state: dict, line: str) -> None:
+    history = list(state.get("history") or [])
+    history.append(line)
+    state["history"] = history[-HISTORY_LIMIT:]
+
+
+def _show(value: int | None) -> str:
+    return "—" if value is None else str(value)
+
+
+def _flat(text: str) -> str:
+    shown = " ".join(text.split())
+    return shown if shown else '""'

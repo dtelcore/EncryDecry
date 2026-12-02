@@ -1,0 +1,121 @@
+:root {
+  color-scheme: dark;
+  --bg: #161410;
+  --panel: #221e18;
+  --ink: #f3ead8;
+  --muted: #b3a790;
+  --line: #4a4034;
+  --accent: #e2a15a;
+  --ok: #9dcc8a;
+  --bad: #e07a6a;
+  --button: #3a3128;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.45 "Iowan Old Style", Palatino, "Palatino Linotype", serif;
+}
+
+.top, main {
+  width: min(920px, calc(100% - 2rem));
+  margin-inline: auto;
+}
+
+.top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 1.25rem 0 0.5rem;
+}
+
+.brand {
+  margin: 0;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 0.85rem;
+}
+
+nav { display: flex; gap: 1rem; }
+
+nav a {
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+
+nav a[aria-current="page"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+h1 { font-weight: 500; margin-bottom: 0.25rem; }
+h2 { font-size: 1.05rem; font-weight: 500; margin: 0 0 0.6rem; }
+
+.lede, .hint { color: var(--muted); }
+.formula { font-variant-numeric: tabular-nums; }
+
+section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem 1rem 1.1rem;
+  margin: 1rem 0;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.8rem;
+}
+
+label { display: grid; gap: 0.3rem; color: var(--muted); font-size: 0.92rem; }
+
+input, textarea, button {
+  font: inherit;
+  color: var(--ink);
+  background: #12100d;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.45rem 0.55rem;
+}
+
+.choice { display: flex; gap: 1.2rem; margin-bottom: 0.4rem; }
+.choice label { display: flex; align-items: center; gap: 0.4rem; color: var(--ink); }
+.choice input { width: auto; }
+
+button {
+  background: var(--button);
+  cursor: pointer;
+}
+
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.8rem; }
+
+pre, code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.86rem; }
+pre {
+  white-space: pre-wrap;
+  background: #12100d;
+  border-radius: 6px;
+  padding: 0.6rem 0.7rem;
+}
+
+.status { margin-bottom: 0; }
+
+.result { font-weight: 600; }
+.ok { color: var(--ok); }
+.bad { color: var(--bad); }
+.guide.info { color: var(--muted); }
+
+.banner {
+  border-left: 3px solid var(--accent);
+  padding-left: 0.8rem;
+  color: var(--ink);
+}
+
+.history { padding-left: 1.2rem; }
+.history li { margin: 0.25rem 0; }

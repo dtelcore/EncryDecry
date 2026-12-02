@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Hybrid experiment{% endblock %}
+{% block body %}
+  <h1>Hybrid experiment</h1>
+  <p class="banner">This is not a secure cipher. It is a bench for a genus-2 style walk, then a 24-dimensional lattice with bounded noise. Calabi-Yau manifolds, braid groups, and supersingular isogenies are not part of this page. Isogeny schemes such as SIKE are not used.</p>
+
+  <form method="post" action="{{ url_for('hybrid') }}">
+    <section>
+      <h2>Curve</h2>
+      <p class="hint">The walk uses y² = x⁵ + a x³ + b x² + c x + d over a small prime. k is the private bounce count.</p>
+      <div class="fields">
+        <label>Field prime <input name="prime" value="{{ prime }}" inputmode="numeric" autocomplete="off"></label>
+        <label>a <input name="a" value="{{ a }}" inputmode="numeric" autocomplete="off"></label>
+        <label>b <input name="b" value="{{ b }}" inputmode="numeric" autocomplete="off"></label>
+        <label>c <input name="c" value="{{ c }}" inputmode="numeric" autocomplete="off"></label>
+        <label>d <input name="d" value="{{ d }}" inputmode="numeric" autocomplete="off"></label>
+        <label>Start x1 <input name="x1" value="{{ x1 }}" inputmode="numeric" autocomplete="off"></label>
+        <label>Start x2 <input name="x2" value="{{ x2 }}" inputmode="numeric" autocomplete="off"></label>
+        <label>Bounces k <input name="k" value="{{ k }}" inputmode="numeric" autocomplete="off"></label>
+        <label>Noise bound <input name="bound" value="{{ bound }}" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <button type="submit" name="action" value="example">Example</button>
+    </section>
+
+    <p class="result {% if result_ok is sameas true %}ok{% elif result_ok is sameas false %}bad{% endif %}">{{ result }}</p>
+
+    {% if report %}
+      <section>
+        <h2>Steps</h2>
+        <p>Start pair {{ report.start }}. Final pair {{ report.final_pair }}.</p>
+        {% if report.steps_hidden %}
+          <p class="hint">{{ report.steps_hidden }} intermediate bounces are hidden. Showing the start and the end.</p>
+        {% endif %}
+        <ol>
+          {% for step in report.steps %}
+            <li><code>{{ step }}</code></li>
+          {% endfor %}
+        </ol>
+        <h2>Lattice</h2>
+        <p class="hint">Public basis: 24×24 diagonal of {{ report.scale }}. This stands in for a Leech generator. Replace <code>SCALE</code> in <code>src/encrydecry/hybrid.py</code> when that matrix is ready. Noise on each coordinate must stay under {{ report.scale // 2 }}.</p>
+        <p>Secret</p>
+        <pre>{{ report.secret }}</pre>
+        <p>Lattice point</p>
+        <pre>{{ report.lattice }}</pre>
+        <p>Noise</p>
+        <pre>{{ report.noise }}</pre>
+        <p>Recovered vector {{ report.recovered_secret }}</p>
+        <p>Recovered pair {{ report.recovered_pair }}</p>
+        <p class="{% if report.matched %}ok{% else %}bad{% endif %}">{{ report.note }}</p>
+      </section>
+    {% endif %}
+
+    <section>
+      <h2>Ciphertext</h2>
+      <label>24 integers
+        <textarea name="cipher" rows="3">{{ cipher }}</textarea>
+      </label>
+      <div class="actions">
+        <button type="submit" name="action" value="encrypt">Encrypt</button>
+        <button type="submit" name="action" value="decrypt">Decrypt</button>
+        <button type="submit" name="action" value="roundtrip">Round-trip</button>
+      </div>
+    </section>
+  </form>
+
+  <section>
+    <h2>Not in this version</h2>
+    <ul>
+      <li>Calabi-Yau manifolds</li>
+      <li>Braid groups</li>
+      <li>Supersingular isogenies. SIKE is not used.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>History</h2>
+    {% if history %}
+      <ol class="history">
+        {% for line in history %}
+          <li><code>{{ line }}</code></li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <p class="hint">Attempts in this browser session show up here.</p>
+    {% endif %}
+  </section>
+{% endblock %}

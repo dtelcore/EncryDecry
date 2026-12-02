@@ -1,6 +1,6 @@
 """Textbook RSA experiment toolkit."""
 
-__version__ = "0.0.1"
+__version__ = "0.0.3"
 
 from encrydecry.cipher import (
     CipherError,

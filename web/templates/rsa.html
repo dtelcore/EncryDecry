@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}RSA lab{% endblock %}
+{% block body %}
+  <h1>RSA</h1>
+  <p class="lede">Textbook encryption from the terminal lab. <span class="formula">c = m^e mod n</span>, then <span class="formula">m = c^d mod n</span>.</p>
+
+  <form method="post" action="{{ url_for('rsa') }}">
+    <section>
+      <h2>Keys</h2>
+      <div class="fields">
+        <label>First prime p <input name="p" value="{{ p }}" inputmode="numeric" autocomplete="off"></label>
+        <label>Second prime q <input name="q" value="{{ q }}" inputmode="numeric" autocomplete="off"></label>
+        <label>Public exponent e <input name="e" value="{{ e }}" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <button type="submit" name="action" value="example">Tiny example</button>
+      <pre class="status">{{ status }}</pre>
+    </section>
+
+    <section>
+      <h2>Message</h2>
+      <div class="choice">
+        <label><input type="radio" name="mode" value="number" {% if mode != 'text' %}checked{% endif %}> Number</label>
+        <label><input type="radio" name="mode" value="text" {% if mode == 'text' %}checked{% endif %}> Text</label>
+      </div>
+      <p class="hint">Number mode takes one whole number smaller than n. Text is stored as one number and must also be smaller than n.</p>
+      <label>Your message
+        <input name="message" value="{{ message }}" autocomplete="off">
+      </label>
+      <p class="guide {{ guide_state }}">{{ guide }}</p>
+      <div class="actions">
+        <button type="submit" name="action" value="encrypt">Encrypt</button>
+        <button type="submit" name="action" value="roundtrip">Round-trip</button>
+      </div>
+    </section>
+
+    <p class="result {% if result_ok is sameas true %}ok{% elif result_ok is sameas false %}bad{% endif %}">{{ result }}</p>
+
+    <section>
+      <h2>Open a ciphertext</h2>
+      <label>Ciphertext
+        <input name="cipher" value="{{ cipher }}" autocomplete="off">
+      </label>
+      <button type="submit" name="action" value="decrypt">Decrypt</button>
+    </section>
+  </form>
+
+  <section>
+    <h2>History</h2>
+    {% if history %}
+      <ol class="history">
+        {% for line in history %}
+          <li><code>{{ line }}</code></li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <p class="hint">Attempts in this browser session show up here. They are not saved.</p>
+    {% endif %}
+  </section>
+{% endblock %}
