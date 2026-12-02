@@ -28,6 +28,8 @@ def main() -> int:
 
     if not _echo(netcon, public, private, shared, payload):
         return 1
+    if not _conversation_stays_up_until_both_close(netcon, public, private, shared):
+        return 1
     if not _reject_wrong_shared_key(core, netcon, public, private, shared):
         return 1
     if not _reject_replay(core, netcon, public, private, shared):
@@ -73,6 +75,52 @@ def _echo(netcon, public: str, private: str, shared: str, payload: bytes) -> boo
     server.close()
     if box.get("error") is not None or closed or echo != payload or not end:
         print(box.get("error") or "echo mismatch", file=sys.stderr)
+        return False
+    return True
+
+
+def _conversation_stays_up_until_both_close(netcon, public: str, private: str, shared: str) -> bool:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    seen: dict[str, object] = {}
+
+    def serve() -> None:
+        conn, _addr = server.accept()
+        with conn:
+            conn.settimeout(5)
+            channel = netcon.server_accept(conn, private, shared)
+            first_closed, first = netcon.read_frame(conn, channel)
+            second_closed, second = netcon.read_frame(conn, channel)
+            conn.sendall(channel.seal(b"reply"))
+            third_closed, third = netcon.read_frame(conn, channel)
+            seen["frames"] = (
+                (first_closed, first),
+                (second_closed, second),
+                (third_closed, third),
+            )
+            conn.sendall(channel.seal(b"", close=True))
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    client = socket.create_connection(("127.0.0.1", port), timeout=5)
+    with client:
+        client.settimeout(5)
+        channel = netcon.client_connect(client, public, shared)
+        client.sendall(channel.seal(b"one"))
+        client.sendall(channel.seal(b"two"))
+        closed, reply = netcon.read_frame(client, channel)
+        client.sendall(channel.seal(b"", close=True))
+        end, leftover = netcon.read_frame(client, channel)
+    thread.join(timeout=5)
+    server.close()
+    frames = seen.get("frames")
+    if frames != ((False, b"one"), (False, b"two"), (True, b"")):
+        print(f"conversation frames were {frames}", file=sys.stderr)
+        return False
+    if closed or reply != b"reply" or not end or leftover != b"":
+        print("the reply did not survive one side closing", file=sys.stderr)
         return False
     return True
 

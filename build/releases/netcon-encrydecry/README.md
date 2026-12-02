@@ -14,7 +14,7 @@ python netcon.py listen --private private.key --shared "your shared key" --port 
 python netcon.py connect 127.0.0.1:4701 --public public.key --shared "your shared key"
 ```
 
-Bytes typed on one side are written on the other. Closing the input sends a close frame.
+When the handshake finishes, both sides open a chat screen. Enter sends a message. Messages keep flowing until each side closes with Ctrl+D. One side closing does not end the chat. The screen closes after both sides have closed. Ctrl+C after you have already closed leaves without waiting.
 
 ## Check
 

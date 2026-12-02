@@ -16,9 +16,11 @@ channel for two programs you run. It is not a proxy.
 from __future__ import annotations
 
 import argparse
+import curses
 import getpass
 import json
 import os
+import queue
 import socket
 import sys
 import threading
@@ -171,14 +173,14 @@ def main(argv: list[str] | None = None) -> int:
     keygen.add_argument("--private", required=True, type=Path)
     keygen.add_argument("--force", action="store_true")
 
-    listen = commands.add_parser("listen", help="Accept one connection and bridge it to this terminal.")
+    listen = commands.add_parser("listen", help="Accept one connection and open the chat.")
     listen.add_argument("--private", required=True, type=Path)
     listen.add_argument("--shared")
     listen.add_argument("--shared-file", type=Path)
     listen.add_argument("--host", default="127.0.0.1")
     listen.add_argument("--port", type=int, default=4701)
 
-    connect = commands.add_parser("connect", help="Connect and bridge the connection to this terminal.")
+    connect = commands.add_parser("connect", help="Connect and open the chat.")
     connect.add_argument("address", help="host:port")
     connect.add_argument("--public", required=True, type=Path)
     connect.add_argument("--shared")
@@ -213,8 +215,8 @@ def _listen(args: argparse.Namespace) -> int:
         conn.settimeout(30)
         channel = server_accept(conn, private, shared)
         conn.settimeout(None)
-        print(f"Accepted {addr[0]}:{addr[1]}.", flush=True)
-        _bridge(conn, channel)
+        print(f"Accepted {addr[0]}:{addr[1]}. Opening the chat.", flush=True)
+        _chat_session(conn, channel)
     return 0
 
 
@@ -226,48 +228,168 @@ def _connect(args: argparse.Namespace) -> int:
     with conn:
         channel = client_connect(conn, public, shared)
         conn.settimeout(None)
-        print(f"Connected to {host}:{port}.", flush=True)
-        _bridge(conn, channel)
+        print(f"Connected to {host}:{port}. Opening the chat.", flush=True)
+        _chat_session(conn, channel)
     return 0
 
 
-def _bridge(conn: socket.socket, channel: Channel) -> None:
-    done = threading.Event()
+def _chat_session(conn: socket.socket, channel: Channel) -> None:
+    try:
+        curses.wrapper(lambda screen: _chat(screen, conn, channel))
+    except KeyboardInterrupt:
+        pass
+    print("Connection closed.")
 
-    def outbound() -> None:
-        try:
-            while not done.is_set():
-                chunk = sys.stdin.buffer.read(4096)
-                if not chunk:
-                    conn.sendall(channel.seal(b"", close=True))
-                    return
-                conn.sendall(channel.seal(chunk))
-        except (OSError, HybridError):
-            done.set()
 
-    def inbound() -> None:
+def _chat(screen: curses.window, conn: socket.socket, channel: Channel) -> None:
+    screen.keypad(True)
+    screen.timeout(100)
+    try:
+        curses.curs_set(1)
+    except curses.error:
+        pass
+    events: queue.Queue[tuple[str, str]] = queue.Queue()
+
+    def receive() -> None:
         try:
-            while not done.is_set():
+            while True:
                 closed, payload = read_frame(conn, channel)
-                if payload:
-                    sys.stdout.buffer.write(payload)
-                    sys.stdout.buffer.flush()
+                text = payload.decode("utf-8", "replace")
+                if text:
+                    events.put(("peer", text))
                 if closed:
+                    events.put(("peer_closed", ""))
                     return
-        except (OSError, HybridError):
-            done.set()
+        except (OSError, HybridError) as exc:
+            events.put(("error", str(exc)))
 
-    reader = threading.Thread(target=inbound, daemon=True)
-    writer = threading.Thread(target=outbound, daemon=True)
-    reader.start()
-    writer.start()
-    reader.join()
-    done.set()
+    threading.Thread(target=receive, daemon=True).start()
+    lines: list[tuple[str, str]] = []
+    draft = ""
+    local_closed = False
+    peer_closed = False
+    forced = False
+
+    def send_close() -> None:
+        nonlocal local_closed
+        if local_closed:
+            return
+        conn.sendall(channel.seal(b"", close=True))
+        local_closed = True
+        lines.append(("status", "You closed."))
+
+    while not (local_closed and peer_closed) and not forced:
+        while True:
+            try:
+                kind, text = events.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "peer":
+                lines.append(("peer", text))
+            elif kind == "peer_closed":
+                peer_closed = True
+                lines.append(("status", "Peer closed."))
+            else:
+                lines.append(("status", text))
+                forced = True
+        _draw_chat(screen, lines, draft, local_closed, peer_closed)
+        if local_closed and peer_closed or forced:
+            break
+        try:
+            key = screen.get_wch()
+        except curses.error:
+            continue
+        except KeyboardInterrupt:
+            if local_closed:
+                forced = True
+            else:
+                try:
+                    send_close()
+                except (OSError, HybridError) as exc:
+                    lines.append(("status", str(exc)))
+                    forced = True
+            continue
+        if key in ("\x04", "\x1b"):
+            try:
+                send_close()
+            except (OSError, HybridError) as exc:
+                lines.append(("status", str(exc)))
+                forced = True
+            continue
+        if local_closed:
+            continue
+        if key in ("\n", "\r", curses.KEY_ENTER):
+            text = draft.strip()
+            draft = ""
+            if text == "":
+                continue
+            try:
+                conn.sendall(channel.seal(text.encode("utf-8")))
+            except (OSError, HybridError) as exc:
+                lines.append(("status", str(exc)))
+                forced = True
+                continue
+            lines.append(("you", text))
+            continue
+        if key in (curses.KEY_BACKSPACE, "\b", "\x7f"):
+            draft = draft[:-1]
+            continue
+        if isinstance(key, str) and key.isprintable():
+            if len(draft) < 500:
+                draft += key
     try:
         conn.shutdown(socket.SHUT_RDWR)
     except OSError:
         pass
-    writer.join(timeout=1)
+
+
+def _draw_chat(
+    screen: curses.window,
+    lines: list[tuple[str, str]],
+    draft: str,
+    local_closed: bool,
+    peer_closed: bool,
+) -> None:
+    screen.erase()
+    height, width = screen.getmaxyx()
+    if height < 5 or width < 12:
+        screen.addnstr(0, 0, "Window too small", max(1, width - 1))
+        screen.refresh()
+        return
+    limit = width - 1
+    screen.addnstr(0, 0, "EncryDecry chat", limit, curses.A_BOLD)
+    if local_closed and peer_closed:
+        status = "Both sides closed."
+    elif local_closed:
+        status = "You closed. Waiting for the peer. Ctrl+C leaves now."
+    elif peer_closed:
+        status = "Peer closed. Enter still sends. Ctrl+D closes your side."
+    else:
+        status = "Enter sends. Ctrl+D closes your side."
+    screen.addnstr(1, 0, status, limit)
+    body = height - 4
+    visible = lines[-body:] if body > 0 else []
+    for index, (kind, text) in enumerate(visible):
+        if kind == "you":
+            shown = "You: " + text
+        elif kind == "peer":
+            shown = "Peer: " + text
+        else:
+            shown = text
+        try:
+            screen.addnstr(2 + index, 0, shown, limit)
+        except curses.error:
+            pass
+    try:
+        screen.hline(height - 2, 0, curses.ACS_HLINE, limit)
+    except curses.error:
+        pass
+    prompt = "" if local_closed else "> " + draft
+    try:
+        screen.addnstr(height - 1, 0, prompt, limit)
+    except curses.error:
+        pass
+    screen.refresh()
 
 
 def _pack_handshake(sealed, public_key: str) -> bytes:
