@@ -9,6 +9,7 @@ The arithmetic lives in [`src/encrydecry/cipher.py`](src/encrydecry/cipher.py). 
 - Python 3.11 or newer
 - [Textual](https://textual.textualize.io/) 1.0 or newer, for the terminal app
 - [Flask](https://flask.palletsprojects.com/) 3 or newer, for the web lab
+- [cryptography](https://cryptography.io/) and [pqcrypto](https://github.com/rustpq/pqcrypto), for the hybrid page
 
 ## Install
 
@@ -20,7 +21,7 @@ venv/bin/python -m pip install -r requirements.txt
 venv/bin/python -m pip install -e .
 ```
 
-`requirements.txt` installs Textual and Flask. The second command installs this package, which is what makes both commands work.
+`requirements.txt` installs Textual, Flask, cryptography, and pqcrypto. The second command installs this package, which is what makes both commands work.
 
 ## Run the terminal
 
@@ -38,7 +39,19 @@ The browser app is a separate program. It does not start the terminal.
 venv/bin/python -m web
 ```
 
-Open http://127.0.0.1:5000 . RSA is the same textbook lab as the terminal. Hybrid is an experiment: type a short text, then watch it move through a genus-2 style walk, a 4-strand braid, a 6-node supersingular graph, a 3-coordinate fold, and a 24-dimensional lattice. Encrypt and decrypt are drawn as those stages. It is not a secure cipher. SIKE is not used.
+Open http://127.0.0.1:5000 . RSA is the same textbook lab as the terminal. Hybrid seals the message with AES-256-GCM. The session key is derived from ML-KEM-768, X25519, a 256-bit shared key, and a seed mixed by the curve walk, braid, 6-node graph, and Calabi-Yau fold. The shared key is separate from the keypair. Generate keys, then Encrypt or Round-trip. Ratchet moves the shared key forward so older bundles stay sealed. The KEM and AES implementations are compiled. The page is a local lab. SIKE is not used.
+
+## Encrypt a file
+
+File sealing uses the same hybrid keys as the web lab. It needs the same installed packages. The whole file is read into memory, sealed, and written as a new `.ed` file. The container stores the public key and the mixer settings. It does not store the private key or the shared key.
+
+```bash
+venv/bin/python -m encrydecry.app keygen --public public.key --private private.key
+venv/bin/python -m encrydecry.app encrypt notes.txt --public public.key --shared "your shared key"
+venv/bin/python -m encrydecry.app decrypt notes.txt.ed --private private.key --shared "your shared key" -o notes-out.txt
+```
+
+Type the same shared key on both commands. A phrase is hashed to 32 bytes. A 64-character hex string is the raw key. Leave `--shared` off to type it at a prompt instead. `--shared-file` reads it from a file. Decrypt refuses to replace an existing file unless you pass `--force`.
 
 ## Using the screen
 

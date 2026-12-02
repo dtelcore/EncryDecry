@@ -20,10 +20,10 @@ def decorate(report: dict) -> dict:
     shown["iso_svg"] = isogeny_svg(path, dashed_last=hidden)
     shown["iso_back_svg"] = isogeny_svg(list(reversed(path)), dashed_first=hidden)
     shown["fold_svg"] = fold_svg()
-    shown["encrypt_bars"] = _bars(_parse_ints(report.get("ciphertext", "")))
-    shown["decrypt_bars"] = _bars(_parse_ints(report.get("recovered_secret", "")))
-    shown["tiles"] = list(report.get("message") or "")
-    shown["recovered_tiles"] = list(report.get("recovered_text") or "")
+    shown["encrypt_bars"] = _bars(list(report.get("kem_preview") or []))
+    shown["decrypt_bars"] = _bars(list(report.get("mixed_preview") or []))
+    shown["tiles"], shown["tile_more"] = _tiles(report.get("message") or "")
+    shown["recovered_tiles"], shown["recovered_more"] = _tiles(report.get("recovered_text") or "")
     return shown
 
 
@@ -106,6 +106,13 @@ def fold_svg() -> str:
     )
 
 
+def _tiles(text: str, limit: int = 64) -> tuple[list[str], int]:
+    chars = list(text)
+    if len(chars) <= limit:
+        return chars, 0
+    return chars[:limit], len(chars) - limit
+
+
 def _bars(values: list[int]) -> list[dict]:
     peak = max([abs(value) for value in values] or [1])
     bars = []
@@ -113,15 +120,6 @@ def _bars(values: list[int]) -> list[dict]:
         height = 8 if value == 0 else max(14, round(abs(value) / peak * 100))
         bars.append({"height": height, "down": value < 0})
     return bars
-
-
-def _parse_ints(text: str) -> list[int]:
-    if not text:
-        return []
-    try:
-        return [int(part) for part in str(text).split()]
-    except ValueError:
-        return []
 
 
 def _svg(width: int, height: int) -> str:

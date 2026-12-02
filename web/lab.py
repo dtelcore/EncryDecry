@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+
 from encrydecry.cipher import (
     CipherError,
     KeyStatus,
@@ -12,17 +14,19 @@ from encrydecry.cipher import (
     encrypt,
 )
 from encrydecry.hybrid import (
-    DIM,
-    EXAMPLE,
-    SCALE,
     HybridError,
-    format_vector,
-    open_ciphertext,
-    parse_vector,
+    example_keys,
+    open_bundle,
+    ratchet_shared_key,
     run_experiment,
+    seal_message,
 )
+from encrydecry.kem import generate_keypair, generate_shared_key
 
 HISTORY_LIMIT = 12
+_HYBRID_LIMIT = 32
+_HYBRID: dict[str, dict] = {}
+_HYBRID_ORDER: list[str] = []
 
 
 def blank_rsa() -> dict:
@@ -47,6 +51,10 @@ def blank_rsa() -> dict:
 
 def blank_hybrid() -> dict:
     return {
+        "public_key": "",
+        "private_key": "",
+        "shared_key": "",
+        "auto_ratchet": False,
         "prime": "",
         "a": "",
         "b": "",
@@ -55,14 +63,37 @@ def blank_hybrid() -> dict:
         "x1": "",
         "x2": "",
         "k": "",
-        "bound": "",
         "message": "",
         "cipher": "",
-        "result": "Load the example, then run a round-trip.",
+        "result": "Generate keys, or load the example, then run a round-trip.",
         "result_ok": None,
         "report": None,
+        "elapsed_ms": None,
         "history": [],
     }
+
+
+def recall_hybrid(session) -> dict:
+    session.pop("hybrid", None)
+    hid = session.get("hybrid_id")
+    if isinstance(hid, str) and hid in _HYBRID:
+        return _HYBRID[hid]
+    return remember_hybrid(session, blank_hybrid())
+
+
+def remember_hybrid(session, state: dict) -> dict:
+    hid = session.get("hybrid_id")
+    if not isinstance(hid, str):
+        hid = secrets.token_hex(16)
+        session["hybrid_id"] = hid
+    _HYBRID[hid] = state
+    if hid in _HYBRID_ORDER:
+        _HYBRID_ORDER.remove(hid)
+    _HYBRID_ORDER.append(hid)
+    while len(_HYBRID_ORDER) > _HYBRID_LIMIT:
+        _HYBRID.pop(_HYBRID_ORDER.pop(0), None)
+    session.modified = True
+    return state
 
 
 def handle_rsa(form: dict, state: dict) -> dict:
@@ -130,51 +161,83 @@ def handle_hybrid(form: dict, state: dict) -> dict:
     state["history"] = list(state.get("history") or [])
     state["report"] = None
     action = form.get("action", "")
+    _read_form(state, form)
 
-    if action == "example":
-        state.update({key: str(value) for key, value in EXAMPLE.items()})
+    if action == "keygen":
+        public, private = generate_keypair()
+        state["public_key"] = public
+        state["private_key"] = private
+        state["shared_key"] = generate_shared_key()
         state["cipher"] = ""
-        state["result"] = "Example loaded. Press Round-trip to see each step."
+        state["result"] = "New keys and a new shared key are ready."
         state["result_ok"] = None
+        state["elapsed_ms"] = None
         return state
 
-    for key in ("prime", "a", "b", "c", "d", "x1", "x2", "k", "bound", "message", "cipher"):
-        state[key] = form.get(key, "")
+    if action == "keygen_for":
+        public, private = generate_keypair()
+        state["public_key"] = public
+        state["private_key"] = private
+        state["cipher"] = ""
+        typed = state.get("shared_key", "").strip()
+        if typed:
+            state["result"] = "Public and private keys are ready for the shared key you typed."
+        else:
+            state["result"] = "Public and private keys are ready. Type your shared key."
+        state["result_ok"] = None
+        state["elapsed_ms"] = None
+        return state
+
+    if action == "example":
+        state.update(example_keys())
+        state["cipher"] = ""
+        state["auto_ratchet"] = False
+        state["result"] = "Example loaded. Press Round-trip to seal the message and open it again."
+        state["result_ok"] = None
+        state["elapsed_ms"] = None
+        return state
+
+    if action == "ratchet":
+        return _ratchet(state)
 
     try:
         values = _hybrid_values(state)
-        values["message"] = state.get("message", "")
     except HybridError as err:
         state["result"] = str(err)
         state["result_ok"] = False
+        state["elapsed_ms"] = None
         _remember(state, f"{action or 'check'}  fail: {err}")
-        return state
-
-    if action == "decrypt":
-        _hybrid_decrypt(state, values)
         return state
 
     try:
-        report = run_experiment(**values)
+        if action == "decrypt":
+            report = open_bundle(state["cipher"], **values)
+        elif action == "roundtrip":
+            report = run_experiment(message=state["message"], **values)
+        elif action == "encrypt":
+            sealing = {key: value for key, value in values.items() if key != "private_key"}
+            report = seal_message(state["message"], **sealing)
+        else:
+            state["result"] = "Choose Encrypt, Decrypt, or Round-trip."
+            state["result_ok"] = None
+            return state
     except HybridError as err:
         state["result"] = str(err)
         state["result_ok"] = False
-        _remember(state, f"{action or 'check'}  fail: {err}")
+        state["elapsed_ms"] = None
+        _remember(state, f"{action}  fail: {err}")
         return state
 
     state["report"] = _report_view(report)
-    state["cipher"] = format_vector(report.ciphertext)
-    if action == "roundtrip":
-        state["result"] = report.note
-        state["result_ok"] = report.matched
-        _remember(state, f"round-trip  {report.note}")
-    else:
-        if report.message:
-            state["result"] = f"Encrypted the text {report.message}."
-        else:
-            state["result"] = f"Encrypted the pair {report.start[0]}, {report.start[1]}."
-        state["result_ok"] = True
-        _remember(state, f"encrypt  {report.message or report.start} -> {report.final_pair}")
+    state["elapsed_ms"] = report.elapsed_ms
+    if action != "decrypt":
+        state["cipher"] = report.bundle_json
+    state["result"] = f"{report.note} {report.elapsed_ms:.2f} ms."
+    state["result_ok"] = report.matched
+    _remember(state, f"{action}  {report.note}  {report.elapsed_ms:.2f} ms")
+    if state.get("auto_ratchet") and report.matched:
+        state["shared_key"] = ratchet_shared_key(state["shared_key"])
+        state["result"] += " Shared key advanced."
     return state
 
 
@@ -357,8 +420,12 @@ def _finish_rsa(state: dict, action: str, sentence: str, ok: bool, detail: str) 
 
 
 def _hybrid_values(state: dict) -> dict:
-    names = ("prime", "a", "b", "c", "d", "x1", "x2", "k", "bound")
-    values = {}
+    names = ("prime", "a", "b", "c", "d", "x1", "x2", "k")
+    values = {
+        "public_key": state.get("public_key", ""),
+        "private_key": state.get("private_key", ""),
+        "shared_key": state.get("shared_key", ""),
+    }
     for name in names:
         value, error = _parse_int(state[name], name)
         if error or value is None:
@@ -367,29 +434,39 @@ def _hybrid_values(state: dict) -> dict:
     return values
 
 
-def _hybrid_decrypt(state: dict, values: dict) -> None:
+def _read_form(state: dict, form: dict) -> None:
+    for key in (
+        "public_key",
+        "private_key",
+        "shared_key",
+        "prime",
+        "a",
+        "b",
+        "c",
+        "d",
+        "x1",
+        "x2",
+        "k",
+        "message",
+        "cipher",
+    ):
+        state[key] = form.get(key, "")
+    state["auto_ratchet"] = form.get("auto_ratchet") == "1"
+
+
+def _ratchet(state: dict) -> dict:
     try:
-        ciphertext = parse_vector(state["cipher"])
-        report = open_ciphertext(
-            values["prime"],
-            values["a"],
-            values["b"],
-            values["c"],
-            values["d"],
-            values["x1"],
-            values["k"],
-            ciphertext,
-        )
+        state["shared_key"] = ratchet_shared_key(state.get("shared_key", ""))
     except HybridError as err:
         state["result"] = str(err)
         state["result_ok"] = False
-        _remember(state, f"decrypt  fail: {err}")
-        return
-    state["report"] = _report_view(report)
-    state["result"] = report.note
-    state["result_ok"] = report.matched
-    detail = report.recovered_text or f"{report.recovered_pair[0]}, {report.recovered_pair[1]}"
-    _remember(state, f"decrypt  -> {detail}")
+        _remember(state, f"ratchet  fail: {err}")
+        return state
+    state["result"] = "Shared key advanced. Bundles sealed with the previous key stay sealed."
+    state["result_ok"] = True
+    state["elapsed_ms"] = None
+    _remember(state, "ratchet  shared key advanced")
+    return state
 
 
 def _report_view(report) -> dict:
@@ -398,30 +475,33 @@ def _report_view(report) -> dict:
         "steps": [f"{left}, {right}" for left, right in report.steps],
         "steps_hidden": report.steps_hidden,
         "final_pair": f"{report.final_pair[0]}, {report.final_pair[1]}",
-        "secret": format_vector(report.secret),
-        "lattice": format_vector(report.lattice),
-        "noise": format_vector(report.noise),
-        "ciphertext": format_vector(report.ciphertext),
-        "recovered_secret": format_vector(report.recovered_secret),
         "recovered_pair": f"{report.recovered_pair[0]}, {report.recovered_pair[1]}",
         "matched": report.matched,
         "note": report.note,
-        "scale": SCALE,
-        "dim": DIM,
         "message": report.message,
         "recovered_text": report.recovered_text,
         "readable": report.readable,
+        "opened": report.opened,
+        "elapsed_ms": report.elapsed_ms,
+        "seed_fp": report.seed_fp,
+        "salt_fp": report.salt_fp,
+        "psk_fp": report.psk_fp,
+        "session_fp": report.session_fp,
+        "nonce_hex": report.nonce_hex,
+        "tag_hex": report.tag_hex,
         "braid_shown": list(report.braid_shown),
         "braid_hidden": report.braid_hidden,
-        "block_before": format_vector(report.block_before),
-        "block_after": format_vector(report.block_after),
+        "block_before": " ".join(str(value) for value in report.block_before),
+        "block_after": " ".join(str(value) for value in report.block_after),
         "iso_shown": list(report.iso_shown),
         "iso_hidden": report.iso_hidden,
         "iso_shift": report.iso_shift,
-        "fold_before": format_vector(report.fold_before),
-        "fold_after": format_vector(report.fold_after),
+        "fold_before": " ".join(str(value) for value in report.fold_before),
+        "fold_after": " ".join(str(value) for value in report.fold_after),
         "back_steps": [f"{left}, {right}" for left, right in report.back_steps],
         "back_hidden": report.back_hidden,
+        "kem_preview": list(report.kem_preview),
+        "mixed_preview": list(report.mixed_preview),
     }
 
 

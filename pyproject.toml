@@ -13,6 +13,8 @@ dev = [
 ]
 web = [
     "flask>=3",
+    "cryptography>=44",
+    "pqcrypto>=0.20",
 ]
 
 [project.scripts]

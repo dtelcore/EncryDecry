@@ -1,8 +1,9 @@
 """Flask lab checks. The Textual tests stay in test_tui.py."""
 
-import pytest
+import html
+import re
 
-from encrydecry.hybrid import EXAMPLE, SCALE, HybridError, open_ciphertext, run_experiment
+from encrydecry.hybrid import EXAMPLE
 from web.app import create_app
 
 
@@ -10,6 +11,17 @@ def _client():
     app = create_app()
     app.config["TESTING"] = True
     return app.test_client()
+
+
+def _form(page: str) -> dict:
+    fields = {}
+    for name in ("public_key", "private_key", "message", "cipher"):
+        match = re.search(rf'<textarea[^>]*name="{name}"[^>]*>(.*?)</textarea>', page, re.S)
+        fields[name] = html.unescape(match.group(1)) if match else ""
+    for name in ("shared_key", "prime", "a", "b", "c", "d", "x1", "x2", "k"):
+        match = re.search(rf'name="{name}" value="([^"]*)"', page)
+        fields[name] = html.unescape(match.group(1)) if match else ""
+    return fields
 
 
 def test_home_redirects_to_rsa():
@@ -75,68 +87,52 @@ def test_rsa_text_that_does_not_fit_clears_ciphertext():
     assert 'name="cipher" value=""' in text
 
 
-def test_hybrid_text_round_trips_through_each_stage():
-    report = run_experiment(**EXAMPLE)
-    assert report.recovered_text == "hi"
-    assert report.matched is True
-    assert report.braid_shown
-    assert report.iso_shown
-    assert report.fold_after != report.fold_before
-
-
-def test_hybrid_rejects_text_over_the_limit():
-    values = dict(EXAMPLE)
-    values["message"] = "a" * 21
-    with pytest.raises(HybridError, match="20"):
-        run_experiment(**values)
-
-
-def test_hybrid_decrypt_recovers_the_text():
-    report = run_experiment(**EXAMPLE)
-    opened = open_ciphertext(
-        EXAMPLE["prime"],
-        EXAMPLE["a"],
-        EXAMPLE["b"],
-        EXAMPLE["c"],
-        EXAMPLE["d"],
-        EXAMPLE["x1"],
-        EXAMPLE["k"],
-        report.ciphertext,
-    )
-    assert opened.matched is True
-    assert opened.recovered_text == "hi"
-
-
-def test_hybrid_example_round_trips_on_the_page():
+def test_hybrid_page_round_trips_and_opens():
     client = _client()
-    response = client.post(
-        "/hybrid",
-        data={"action": "roundtrip", **{key: str(value) for key, value in EXAMPLE.items()}},
-    )
+    loaded = client.post("/hybrid", data={"action": "example"})
+    fields = _form(loaded.get_data(as_text=True))
+    assert fields["message"] == EXAMPLE["message"]
+    response = client.post("/hybrid", data={"action": "roundtrip", **fields})
     text = response.get_data(as_text=True)
     assert "Round-trip matched." in text
-    assert "not a secure cipher" in text.lower() or "not a secure cipher" in text
+    assert "AES-256-GCM" in text
+    assert "ML-KEM" in text
     assert "Calabi-Yau" in text
     assert "Braid" in text
     assert "SIKE" in text
     assert "Encryption" in text
     assert "Decryption" in text
-    assert "Not in this version" not in text
     assert "<svg" in text
 
+    opened = _form(text)
+    opened["message"] = "something else"
+    opened["action"] = "decrypt"
+    decrypted = client.post("/hybrid", data=opened)
+    assert "Recovered the text hi." in decrypted.get_data(as_text=True)
 
-def test_hybrid_noise_bound_too_large_is_not_a_match():
-    values = dict(EXAMPLE)
-    values["bound"] = SCALE
-    report = run_experiment(**values)
-    assert report.matched is False
-    assert "too large" in report.note
 
+def test_hybrid_page_rejects_a_missing_shared_key():
     client = _client()
+    loaded = client.post("/hybrid", data={"action": "example"})
+    fields = _form(loaded.get_data(as_text=True))
+    fields["shared_key"] = ""
+    fields["action"] = "encrypt"
+    response = client.post("/hybrid", data=fields)
+    assert "Shared key is required." in response.get_data(as_text=True)
+
+
+def test_hybrid_page_generate_keys_for_keeps_the_typed_shared_key():
+    client = _client()
+    shared = "ab" * 32
     response = client.post(
         "/hybrid",
-        data={"action": "roundtrip", **{key: str(value) for key, value in values.items()}},
+        data={"action": "keygen_for", "shared_key": shared, "message": "mine"},
     )
     text = response.get_data(as_text=True)
-    assert "too large" in text
-    assert "Round-trip matched." not in text
+    fields = _form(text)
+    assert "Generate keys for" in text
+    assert fields["shared_key"] == shared
+    assert fields["public_key"].startswith("pk1.")
+    assert fields["private_key"].startswith("sk1.")
+    assert fields["message"] == "mine"
+    assert "for the shared key you typed" in text

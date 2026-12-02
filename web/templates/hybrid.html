@@ -2,20 +2,47 @@
 {% block title %}Hybrid experiment{% endblock %}
 {% block body %}
   <h1>Hybrid experiment</h1>
-  <p class="banner">This is not a secure cipher. It is a bench. A genus-2 style walk feeds a 4-strand braid, a 6-node supersingular graph, a 3-coordinate fold, and a 24-dimensional lattice with bounded noise. The graph is a toy. SIKE is not used.</p>
+  <p class="banner">The message is sealed with AES-256-GCM. The session key is HKDF-SHA256 over ML-KEM-768, X25519, the shared key, and a 32-byte seed. The curve walk, 4-strand braid, 6-node graph, and Calabi-Yau fold only mix that seed. SIKE is not used. The KEM and AES run in compiled code. This page is a local lab.</p>
 
   <form method="post" action="{{ url_for('hybrid') }}">
     <section>
-      <h2>Your text</h2>
-      <label>Message
-        <textarea name="message" rows="3" placeholder="Type a short message">{{ message }}</textarea>
+      <h2>Keys and shared secret</h2>
+      <p class="hint">Encryption uses the public key and the shared key. Decryption uses the private key and the same shared key. The shared key is not stored in either of the other keys. Ratchet replaces it with a one-way successor, so older bundles stay sealed.</p>
+      <label>Public key
+        <textarea class="secret" name="public_key" rows="3" spellcheck="false">{{ public_key }}</textarea>
       </label>
-      <p class="hint">Up to 20 bytes. Leave this empty to encrypt only the start pair. The text is what the pictures below follow into the ciphertext and back out.</p>
+      <label>Private key
+        <textarea class="secret" name="private_key" rows="3" spellcheck="false">{{ private_key }}</textarea>
+      </label>
+      <div class="shared-row">
+        <label>Shared key
+          <input name="shared_key" value="{{ shared_key }}" autocomplete="off" spellcheck="false" placeholder="Type your own shared key">
+        </label>
+        <button type="submit" name="action" value="keygen_for">Generate keys for</button>
+      </div>
+      <p class="hint">Type any shared key, then press Generate keys for. That makes a new public key and private key and leaves your shared key as you typed it. A 64-character hex string is used as the raw key. Any other text is hashed to 32 bytes.</p>
+      <label class="check">
+        <input type="checkbox" name="auto_ratchet" value="1" {% if auto_ratchet %}checked{% endif %}>
+        Advance the shared key after a successful seal or open
+      </label>
+      <div class="actions">
+        <button type="submit" name="action" value="keygen">Generate keys</button>
+        <button type="submit" name="action" value="ratchet">Ratchet shared key</button>
+        <button type="submit" name="action" value="example">Example</button>
+      </div>
     </section>
 
     <section>
-      <h2>Curve</h2>
-      <p class="hint">The walk uses y² = x⁵ + a x³ + b x² + c x + d over a small prime. k is the private bounce count. The same count drives the braid and the isogeny walk.</p>
+      <h2>Your text</h2>
+      <label>Message
+        <textarea name="message" rows="4" placeholder="Type a message of any length">{{ message }}</textarea>
+      </label>
+      <p class="hint">The message never enters the lattice. AES-256-GCM carries it, at any length.</p>
+    </section>
+
+    <section>
+      <h2>Seed mixer</h2>
+      <p class="hint">The walk uses y² = x⁵ + a x³ + b x² + c x + d. k is the bounce count for the curve, the braid, and the graph. The same values are required to open a bundle.</p>
       <div class="fields">
         <label>Field prime <input name="prime" value="{{ prime }}" inputmode="numeric" autocomplete="off"></label>
         <label>a <input name="a" value="{{ a }}" inputmode="numeric" autocomplete="off"></label>
@@ -25,12 +52,13 @@
         <label>Start x1 <input name="x1" value="{{ x1 }}" inputmode="numeric" autocomplete="off"></label>
         <label>Start x2 <input name="x2" value="{{ x2 }}" inputmode="numeric" autocomplete="off"></label>
         <label>Bounces k <input name="k" value="{{ k }}" inputmode="numeric" autocomplete="off"></label>
-        <label>Noise bound <input name="bound" value="{{ bound }}" inputmode="numeric" autocomplete="off"></label>
       </div>
-      <button type="submit" name="action" value="example">Example</button>
     </section>
 
     <p class="result {% if result_ok is sameas true %}ok{% elif result_ok is sameas false %}bad{% endif %}">{{ result }}</p>
+    {% if elapsed_ms is not none %}
+      <p class="hint meter">Last operation {{ "%.2f"|format(elapsed_ms) }} ms.</p>
+    {% endif %}
 
     {% if report and report.readable %}
       <div class="process">
@@ -38,18 +66,20 @@
           <h2>Encryption</h2>
           <ol class="timeline">
             <li>
-              <h3>Text</h3>
+              <h3>Seed, salt, and shared key</h3>
               {% if report.tiles %}
                 <div class="tiles">{% for ch in report.tiles %}<span>{{ ch }}</span>{% endfor %}</div>
+                {% if report.tile_more %}<p class="hint">{{ report.tile_more }} more characters.</p>{% endif %}
               {% else %}
-                <p class="hint">No text. The start pair is the message.</p>
+                <p class="hint">Empty message. AES-256-GCM still seals it.</p>
               {% endif %}
+              <p>Seed {{ report.seed_fp }} · salt {{ report.salt_fp }} · shared key {{ report.psk_fp }}</p>
             </li>
             <li>
               <h3>Curve walk</h3>
               <p>Start {{ report.start }}. Final pair {{ report.final_pair }}.</p>
               {% if report.steps_hidden %}
-                <p class="hint">{{ report.steps_hidden }} intermediate bounces are hidden. Showing the start and the end.</p>
+                <p class="hint">{{ report.steps_hidden }} intermediate bounces are hidden.</p>
               {% endif %}
               <ol>
                 {% for step in report.steps %}
@@ -59,7 +89,7 @@
             </li>
             <li>
               <h3>Braid group</h3>
-              <p class="hint">Four strands. A positive crossing swaps two strands and adds one. A negative crossing swaps them and subtracts one. The inverse word is the crossings reversed.</p>
+              <p class="hint">Four strands. A positive crossing swaps two bytes and adds one. A negative crossing swaps them and subtracts one.</p>
               <div class="figure">{{ report.braid_svg | safe }}</div>
               {% if report.braid_hidden %}
                 <p class="hint">{{ report.braid_hidden }} further crossings are not drawn. They still run.</p>
@@ -68,7 +98,7 @@
             </li>
             <li>
               <h3>Supersingular isogeny</h3>
-              <p class="hint">Six nodes. Each bounce steps to the next node. The landing node shifts every text byte. This is not SIKE.</p>
+              <p class="hint">Six nodes. The landing node shifts every seed byte. This is not SIKE.</p>
               <div class="figure">{{ report.iso_svg | safe }}</div>
               {% if report.iso_hidden %}
                 <p class="hint">{{ report.iso_hidden }} middle nodes are hidden. The last mark is the landing node.</p>
@@ -77,20 +107,24 @@
             </li>
             <li>
               <h3>Calabi-Yau fold</h3>
-              <p class="hint">Three coordinates go in and three come out: (x, y, z) becomes (y, z, x + yz + 1). The same fold is applied to the text bytes in groups of three. Unfolding subtracts that pocket.</p>
+              <p class="hint">Three bytes go in and three come out, modulo 256: (x, y, z) becomes (y, z, x + yz + 1).</p>
               <div class="figure">{{ report.fold_svg | safe }}</div>
-              <p>Pair and length <code>{{ report.fold_before }}</code> fold to <code>{{ report.fold_after }}</code>.</p>
+              <p><code>{{ report.fold_before }}</code> folds to <code>{{ report.fold_after }}</code>.</p>
             </li>
             <li>
-              <h3>Lattice</h3>
-              <p class="hint">Public basis: 24×24 diagonal of {{ report.scale }}. This stands in for a Leech generator. Replace <code>SCALE</code> in <code>src/encrydecry/hybrid.py</code> when that matrix is ready. Noise on each coordinate must stay under {{ report.scale // 2 }}.</p>
+              <h3>ML-KEM-768 and X25519</h3>
+              <p class="hint">Compiled ML-KEM-768 encapsulates one secret. A fresh X25519 key encapsulates another. Together they wrap the mixed seed. The bars are 24 samples of the ML-KEM ciphertext.</p>
               <div class="bars" aria-hidden="true">
                 {% for bar in report.encrypt_bars %}
                   <span class="bar{% if bar.down %} down{% endif %}" style="height: {{ bar.height }}%"></span>
                 {% endfor %}
               </div>
-              <p>Ciphertext</p>
-              <pre>{{ report.ciphertext }}</pre>
+            </li>
+            <li>
+              <h3>HKDF and AES-256-GCM</h3>
+              <p>Session {{ report.session_fp }} · nonce {{ report.nonce_hex }}</p>
+              <p>Tag {{ report.tag_hex }}</p>
+              <p class="hint">{{ "%.2f"|format(report.elapsed_ms) }} ms for this direction.</p>
             </li>
           </ol>
         </section>
@@ -99,31 +133,27 @@
           <h2>Decryption</h2>
           <ol class="timeline">
             <li>
-              <h3>Lattice snap</h3>
-              <p class="hint">Each coordinate rounds to the nearest multiple of {{ report.scale }}.</p>
+              <h3>Decapsulate and unwrap</h3>
+              <p class="hint">ML-KEM-768 decapsulation is the Fujisaki-Okamoto check inside the compiled library. The bars are the mixed seed bytes.</p>
               <div class="bars" aria-hidden="true">
                 {% for bar in report.decrypt_bars %}
                   <span class="bar{% if bar.down %} down{% endif %}" style="height: {{ bar.height }}%"></span>
                 {% endfor %}
               </div>
-              <p>Recovered vector</p>
-              <pre>{{ report.recovered_secret }}</pre>
             </li>
             <li>
               <h3>Unfold the pocket</h3>
-              <p class="hint">(a, b, c) comes back to (c − ab − 1, a, b).</p>
+              <p class="hint">(a, b, c) comes back to (c − ab − 1, a, b), modulo 256.</p>
               <div class="figure">{{ report.fold_svg | safe }}</div>
               <p><code>{{ report.fold_after }}</code> unfolds to <code>{{ report.fold_before }}</code>.</p>
             </li>
             <li>
               <h3>Walk the graph backward</h3>
-              <p class="hint">Subtract the landing shift, then step back along the same nodes.</p>
               <div class="figure">{{ report.iso_back_svg | safe }}</div>
               <p>Shift removed: {{ report.iso_shift }}.</p>
             </li>
             <li>
               <h3>Unbraid</h3>
-              <p class="hint">The crossings run in reverse, with each over and under swapped.</p>
               <div class="figure">{{ report.unbraid_svg | safe }}</div>
               <p><code>{{ report.block_after }}</code> returns to <code>{{ report.block_before }}</code>.</p>
             </li>
@@ -140,35 +170,32 @@
               <p>Recovered pair {{ report.recovered_pair }}.</p>
             </li>
             <li>
-              <h3>Text</h3>
-              {% if report.recovered_tiles %}
-                <div class="tiles">{% for ch in report.recovered_tiles %}<span>{{ ch }}</span>{% endfor %}</div>
+              <h3>HKDF session key</h3>
+              <p>Session {{ report.session_fp }}</p>
+            </li>
+            <li>
+              <h3>AES-256-GCM</h3>
+              {% if report.opened %}
+                {% if report.recovered_tiles %}
+                  <div class="tiles">{% for ch in report.recovered_tiles %}<span>{{ ch }}</span>{% endfor %}</div>
+                  {% if report.recovered_more %}<p class="hint">{{ report.recovered_more }} more characters.</p>{% endif %}
+                {% else %}
+                  <p class="hint">The opened message is empty.</p>
+                {% endif %}
+                <p class="{% if report.matched %}ok{% else %}bad{% endif %}">{{ report.note }}</p>
               {% else %}
-                <p class="hint">No text came back.</p>
+                <p class="hint">The tag is checked when this bundle is opened with the private key and the shared key.</p>
               {% endif %}
-              <p class="{% if report.matched %}ok{% else %}bad{% endif %}">{{ report.note }}</p>
             </li>
           </ol>
         </section>
       </div>
-    {% elif report %}
-      <section>
-        <h2>Decryption</h2>
-        <p class="bad">{{ report.note }}</p>
-        {% if report.decrypt_bars %}
-          <div class="bars" aria-hidden="true">
-            {% for bar in report.decrypt_bars %}
-              <span class="bar{% if bar.down %} down{% endif %}" style="height: {{ bar.height }}%"></span>
-            {% endfor %}
-          </div>
-        {% endif %}
-      </section>
     {% endif %}
 
     <section>
       <h2>Ciphertext</h2>
-      <label>24 integers
-        <textarea name="cipher" rows="3">{{ cipher }}</textarea>
+      <label>Bundle
+        <textarea class="secret" name="cipher" rows="8" spellcheck="false">{{ cipher }}</textarea>
       </label>
       <div class="actions">
         <button type="submit" name="action" value="encrypt">Encrypt</button>
@@ -187,7 +214,7 @@
         {% endfor %}
       </ol>
     {% else %}
-      <p class="hint">Attempts in this browser session show up here.</p>
+      <p class="hint">Attempts in this server process show up here.</p>
     {% endif %}
   </section>
 {% endblock %}

@@ -4,7 +4,8 @@
 
 - Added this changelog, the README, and `requirements.txt`.
 - Added a separate Flask lab with an RSA page and an experimental hybrid page. The terminal app is unchanged.
-- The hybrid page now takes a short text and shows the encryption and decryption stages: a braid, a 6-node supersingular graph, and a 3-coordinate fold, then the lattice. SIKE is not used.
+- The hybrid page seals messages with AES-256-GCM. The session key comes from compiled ML-KEM-768, X25519, HKDF-SHA256, and a separate 256-bit shared key. The curve, braid, 6-node graph, and Calabi-Yau fold mix the seed. SIKE is not used. The terminal app is unchanged.
+- `python -m encrydecry.app` encrypts and decrypts files with that same hybrid key setup. The sealed file keeps the public key and the mixer settings, and leaves the private key and the shared key out.
 
 ## 0.0.3
 
