@@ -13,7 +13,7 @@ dev = [
 ]
 
 [project.scripts]
-encrydecry = "encrydecry:main"
+encrydecry = "encrydecry.tui:main"
 
 [build-system]
 requires = ["setuptools>=68"]

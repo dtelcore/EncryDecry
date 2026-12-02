@@ -23,7 +23,3 @@ __all__ = [
     "encrypt",
     "is_prime",
 ]
-
-
-def main() -> None:
-    print(f"encrydecry {__version__}")

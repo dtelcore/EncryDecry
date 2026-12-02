@@ -1,4 +1,4 @@
-from encrydecry import main
+from encrydecry.tui import main
 
 if __name__ == "__main__":
     main()
