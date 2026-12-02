@@ -4,6 +4,7 @@
 
 - Added this changelog, the README, and `requirements.txt`.
 - Added a separate Flask lab with an RSA page and an experimental hybrid page. The terminal app is unchanged.
+- The hybrid page now takes a short text and shows the encryption and decryption stages: a braid, a 6-node supersingular graph, and a 3-coordinate fold, then the lattice. SIKE is not used.
 
 ## 0.0.3
 

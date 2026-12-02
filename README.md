@@ -38,7 +38,7 @@ The browser app is a separate program. It does not start the terminal.
 venv/bin/python -m web
 ```
 
-Open http://127.0.0.1:5000 . RSA is the same textbook lab as the terminal. Hybrid is an experiment: a genus-2 style walk, then a 24-dimensional lattice with bounded noise. It is not a secure cipher. Calabi-Yau manifolds, braid groups, and supersingular isogenies are named there and not implemented.
+Open http://127.0.0.1:5000 . RSA is the same textbook lab as the terminal. Hybrid is an experiment: type a short text, then watch it move through a genus-2 style walk, a 4-strand braid, a 6-node supersingular graph, a 3-coordinate fold, and a 24-dimensional lattice. Encrypt and decrypt are drawn as those stages. It is not a secure cipher. SIKE is not used.
 
 ## Using the screen
 

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from flask import Flask, redirect, render_template, request, session, url_for
 
+from web.figures import decorate
 from web.lab import blank_hybrid, blank_rsa, handle_hybrid, handle_rsa
 
 _ROOT = Path(__file__).resolve().parent
@@ -37,7 +38,14 @@ def create_app() -> Flask:
         if request.method == "POST":
             state = handle_hybrid(request.form, state)
             session["hybrid"] = state
-        return render_template("hybrid.html", page="hybrid", **state)
+        view = dict(state)
+        view.setdefault("message", "")
+        report = view.get("report")
+        if report and "readable" in report:
+            view["report"] = decorate(report)
+        elif report:
+            view["report"] = None
+        return render_template("hybrid.html", page="hybrid", **view)
 
     return app
 

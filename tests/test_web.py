@@ -1,6 +1,8 @@
 """Flask lab checks. The Textual tests stay in test_tui.py."""
 
-from encrydecry.hybrid import EXAMPLE, SCALE, run_experiment
+import pytest
+
+from encrydecry.hybrid import EXAMPLE, SCALE, HybridError, open_ciphertext, run_experiment
 from web.app import create_app
 
 
@@ -73,6 +75,38 @@ def test_rsa_text_that_does_not_fit_clears_ciphertext():
     assert 'name="cipher" value=""' in text
 
 
+def test_hybrid_text_round_trips_through_each_stage():
+    report = run_experiment(**EXAMPLE)
+    assert report.recovered_text == "hi"
+    assert report.matched is True
+    assert report.braid_shown
+    assert report.iso_shown
+    assert report.fold_after != report.fold_before
+
+
+def test_hybrid_rejects_text_over_the_limit():
+    values = dict(EXAMPLE)
+    values["message"] = "a" * 21
+    with pytest.raises(HybridError, match="20"):
+        run_experiment(**values)
+
+
+def test_hybrid_decrypt_recovers_the_text():
+    report = run_experiment(**EXAMPLE)
+    opened = open_ciphertext(
+        EXAMPLE["prime"],
+        EXAMPLE["a"],
+        EXAMPLE["b"],
+        EXAMPLE["c"],
+        EXAMPLE["d"],
+        EXAMPLE["x1"],
+        EXAMPLE["k"],
+        report.ciphertext,
+    )
+    assert opened.matched is True
+    assert opened.recovered_text == "hi"
+
+
 def test_hybrid_example_round_trips_on_the_page():
     client = _client()
     response = client.post(
@@ -83,7 +117,12 @@ def test_hybrid_example_round_trips_on_the_page():
     assert "Round-trip matched." in text
     assert "not a secure cipher" in text.lower() or "not a secure cipher" in text
     assert "Calabi-Yau" in text
+    assert "Braid" in text
     assert "SIKE" in text
+    assert "Encryption" in text
+    assert "Decryption" in text
+    assert "Not in this version" not in text
+    assert "<svg" in text
 
 
 def test_hybrid_noise_bound_too_large_is_not_a_match():

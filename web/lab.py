@@ -16,8 +16,8 @@ from encrydecry.hybrid import (
     EXAMPLE,
     SCALE,
     HybridError,
-    decrypt_ciphertext,
     format_vector,
+    open_ciphertext,
     parse_vector,
     run_experiment,
 )
@@ -56,6 +56,7 @@ def blank_hybrid() -> dict:
         "x2": "",
         "k": "",
         "bound": "",
+        "message": "",
         "cipher": "",
         "result": "Load the example, then run a round-trip.",
         "result_ok": None,
@@ -137,11 +138,12 @@ def handle_hybrid(form: dict, state: dict) -> dict:
         state["result_ok"] = None
         return state
 
-    for key in ("prime", "a", "b", "c", "d", "x1", "x2", "k", "bound", "cipher"):
+    for key in ("prime", "a", "b", "c", "d", "x1", "x2", "k", "bound", "message", "cipher"):
         state[key] = form.get(key, "")
 
     try:
         values = _hybrid_values(state)
+        values["message"] = state.get("message", "")
     except HybridError as err:
         state["result"] = str(err)
         state["result_ok"] = False
@@ -167,9 +169,12 @@ def handle_hybrid(form: dict, state: dict) -> dict:
         state["result_ok"] = report.matched
         _remember(state, f"round-trip  {report.note}")
     else:
-        state["result"] = f"Encrypted the pair {report.start} to a {DIM}-vector."
+        if report.message:
+            state["result"] = f"Encrypted the text {report.message}."
+        else:
+            state["result"] = f"Encrypted the pair {report.start[0]}, {report.start[1]}."
         state["result_ok"] = True
-        _remember(state, f"encrypt  {report.start} -> {report.final_pair}")
+        _remember(state, f"encrypt  {report.message or report.start} -> {report.final_pair}")
     return state
 
 
@@ -365,12 +370,13 @@ def _hybrid_values(state: dict) -> dict:
 def _hybrid_decrypt(state: dict, values: dict) -> None:
     try:
         ciphertext = parse_vector(state["cipher"])
-        pair = decrypt_ciphertext(
+        report = open_ciphertext(
             values["prime"],
             values["a"],
             values["b"],
             values["c"],
             values["d"],
+            values["x1"],
             values["k"],
             ciphertext,
         )
@@ -379,9 +385,11 @@ def _hybrid_decrypt(state: dict, values: dict) -> None:
         state["result_ok"] = False
         _remember(state, f"decrypt  fail: {err}")
         return
-    state["result"] = f"Decrypted to the pair {pair[0]}, {pair[1]}."
-    state["result_ok"] = True
-    _remember(state, f"decrypt  -> {pair}")
+    state["report"] = _report_view(report)
+    state["result"] = report.note
+    state["result_ok"] = report.matched
+    detail = report.recovered_text or f"{report.recovered_pair[0]}, {report.recovered_pair[1]}"
+    _remember(state, f"decrypt  -> {detail}")
 
 
 def _report_view(report) -> dict:
@@ -400,6 +408,20 @@ def _report_view(report) -> dict:
         "note": report.note,
         "scale": SCALE,
         "dim": DIM,
+        "message": report.message,
+        "recovered_text": report.recovered_text,
+        "readable": report.readable,
+        "braid_shown": list(report.braid_shown),
+        "braid_hidden": report.braid_hidden,
+        "block_before": format_vector(report.block_before),
+        "block_after": format_vector(report.block_after),
+        "iso_shown": list(report.iso_shown),
+        "iso_hidden": report.iso_hidden,
+        "iso_shift": report.iso_shift,
+        "fold_before": format_vector(report.fold_before),
+        "fold_after": format_vector(report.fold_after),
+        "back_steps": [f"{left}, {right}" for left, right in report.back_steps],
+        "back_hidden": report.back_hidden,
     }
 
 
