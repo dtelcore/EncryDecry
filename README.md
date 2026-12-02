@@ -72,6 +72,15 @@ History lists each attempt for the session. It is not saved.
 
 If `p`, `q`, or `e` is cleared or is not a whole number, the last good `n`, `φ(n)`, and `d` stay on screen and the field is marked.
 
+## Releases
+
+`build/releases/encrydecry` is the file tool on its own. It reads and writes the same `.ed` containers as the System page. `build/releases/netcon-encrydecry` is a separate connection tool: a listener with the private key and a connector with the public key. Both sides use the shared key. It binds to `127.0.0.1` unless you choose another host.
+
+```bash
+venv/bin/python build/releases/encrydecry/check.py
+venv/bin/python build/releases/netcon-encrydecry/check.py
+```
+
 ## Tests
 
 ```bash

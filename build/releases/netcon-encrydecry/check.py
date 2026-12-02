@@ -1,0 +1,132 @@
+"""Open a localhost connection, echo bytes, and reject a wrong shared key."""
+
+from __future__ import annotations
+
+import importlib.util
+import socket
+import sys
+import threading
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def load(name: str, filename: str):
+    spec = importlib.util.spec_from_file_location(name, HERE / filename)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def main() -> int:
+    core = load("core", "core.py")
+    netcon = load("netcon_release", "netcon.py")
+    public, private = core.generate_keypair()
+    shared = "netcon-check"
+    payload = b"ping\x00pong"
+
+    if not _echo(netcon, public, private, shared, payload):
+        return 1
+    if not _reject_wrong_shared_key(core, netcon, public, private, shared):
+        return 1
+    if not _reject_replay(core, netcon, public, private, shared):
+        return 1
+    print("connection check passed")
+    return 0
+
+
+def _echo(netcon, public: str, private: str, shared: str, payload: bytes) -> bool:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    box: dict[str, object] = {}
+
+    def serve() -> None:
+        conn, _addr = server.accept()
+        with conn:
+            conn.settimeout(5)
+            try:
+                channel = netcon.server_accept(conn, private, shared)
+                chunks = []
+                while True:
+                    closed, data = netcon.read_frame(conn, channel)
+                    chunks.append(data)
+                    if closed:
+                        break
+                conn.sendall(channel.seal(b"".join(chunks)))
+                conn.sendall(channel.seal(b"", close=True))
+            except Exception as exc:
+                box["error"] = exc
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    client = socket.create_connection(("127.0.0.1", port), timeout=5)
+    with client:
+        client.settimeout(5)
+        channel = netcon.client_connect(client, public, shared)
+        client.sendall(channel.seal(payload, close=True))
+        closed, echo = netcon.read_frame(client, channel)
+        end, _rest = netcon.read_frame(client, channel)
+    thread.join(timeout=5)
+    server.close()
+    if box.get("error") is not None or closed or echo != payload or not end:
+        print(box.get("error") or "echo mismatch", file=sys.stderr)
+        return False
+    return True
+
+
+def _reject_wrong_shared_key(core, netcon, public: str, private: str, shared: str) -> bool:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    box: dict[str, object] = {}
+
+    def serve() -> None:
+        conn, _addr = server.accept()
+        with conn:
+            conn.settimeout(5)
+            try:
+                netcon.server_accept(conn, private, "wrong-phrase")
+                box["opened"] = True
+            except core.HybridError:
+                return
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    client = socket.create_connection(("127.0.0.1", port), timeout=5)
+    with client:
+        client.settimeout(5)
+        try:
+            netcon.client_connect(client, public, shared)
+        except core.HybridError:
+            refused = True
+        else:
+            refused = False
+    thread.join(timeout=5)
+    server.close()
+    if box.get("opened") or not refused:
+        print("a wrong shared key was accepted", file=sys.stderr)
+        return False
+    return True
+
+
+def _reject_replay(core, netcon, public: str, private: str, shared: str) -> bool:
+    blob, client = netcon.client_handshake(public, shared)
+    server = netcon.server_handshake(blob, private, shared)
+    packet = client.seal(b"once")
+    if server.open(packet[4:]) != (False, b"once"):
+        print("the first frame did not open", file=sys.stderr)
+        return False
+    try:
+        server.open(packet[4:])
+    except core.HybridError:
+        return True
+    print("a replayed frame was accepted", file=sys.stderr)
+    return False
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

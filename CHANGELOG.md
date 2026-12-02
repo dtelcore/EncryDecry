@@ -8,6 +8,7 @@
 - `python -m encrydecry.app` encrypts and decrypts files with that same hybrid key setup. The sealed file keeps the public key and the mixer settings, and leaves the private key and the shared key out.
 - The web lab System page encrypts and decrypts a file with those keys and downloads the result. Save keys downloads the public key, private key, and shared key before a file is sealed.
 - `docs/REVIEW.md` states the file-seal claim, the container, and the checks in `tests/test_review.py`.
+- `build/releases/encrydecry` is a standalone file seal that opens the lab's `.ed` files. `build/releases/netcon-encrydecry` is a separate encrypted connection between a listener and a connector.
 
 ## 0.0.3
 

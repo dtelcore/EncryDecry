@@ -1,0 +1,25 @@
+# Netcon EncryDecry
+
+Standalone encrypted connection for two programs you run. The listener holds the private key and the shared key. The connector holds the public key and the same shared key.
+
+The handshake is a fresh ML-KEM-768 encapsulation plus a fresh X25519 exchange, bound to the shared key. The confirmation message is AES-256-GCM. Frames after that use a separate HKDF key and a counter nonce, so a frame cannot be replayed or moved earlier in the stream. A `.ed` file is not a handshake, and a handshake is not a `.ed` file.
+
+The listener binds to `127.0.0.1` unless you pass `--host`.
+
+## Run
+
+```bash
+python netcon.py keygen --public public.key --private private.key
+python netcon.py listen --private private.key --shared "your shared key" --port 4701
+python netcon.py connect 127.0.0.1:4701 --public public.key --shared "your shared key"
+```
+
+Bytes typed on one side are written on the other. Closing the input sends a close frame.
+
+## Check
+
+```bash
+python check.py
+```
+
+The check opens a localhost socket, echoes a payload that contains a zero byte, refuses a different shared key, and refuses a replayed frame.
