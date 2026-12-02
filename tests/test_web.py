@@ -2,6 +2,7 @@
 
 import html
 import re
+from io import BytesIO
 
 from encrydecry.hybrid import EXAMPLE
 from web.app import create_app
@@ -136,3 +137,79 @@ def test_hybrid_page_generate_keys_for_keeps_the_typed_shared_key():
     assert fields["private_key"].startswith("sk1.")
     assert fields["message"] == "mine"
     assert "for the shared key you typed" in text
+
+
+def test_system_page_encrypts_and_decrypts_a_file():
+    client = _client()
+    page = client.get("/system")
+    text = page.get_data(as_text=True)
+    assert "System — EncryDecry" in text
+    assert "Encrypt file" in text
+    assert "Decrypt file" in text
+
+    ready = client.post("/system", data={"action": "keygen_for", "shared_key": "desk drawer"})
+    fields = _form(ready.get_data(as_text=True))
+    assert fields["shared_key"] == "desk drawer"
+    assert fields["public_key"].startswith("pk1.")
+
+    sealed = client.post(
+        "/system",
+        data={
+            "action": "encrypt",
+            "public_key": fields["public_key"],
+            "private_key": fields["private_key"],
+            "shared_key": "desk drawer",
+            "plain_file": (BytesIO(b"\x00hello file"), "notes.bin"),
+        },
+    )
+    assert sealed.status_code == 200
+    assert sealed.data.startswith(b"EDHY")
+    assert "notes.bin.ed" in sealed.headers["Content-Disposition"]
+
+    opened = client.post(
+        "/system",
+        data={
+            "action": "decrypt",
+            "public_key": fields["public_key"],
+            "private_key": fields["private_key"],
+            "shared_key": "desk drawer",
+            "sealed_file": (BytesIO(sealed.data), "notes.bin.ed"),
+        },
+    )
+    assert opened.data == b"\x00hello file"
+    assert 'filename="notes.bin"' in opened.headers["Content-Disposition"] or "notes.bin" in opened.headers["Content-Disposition"]
+
+    rejected = client.post(
+        "/system",
+        data={
+            "action": "decrypt",
+            "private_key": fields["private_key"],
+            "shared_key": "other phrase",
+            "sealed_file": (BytesIO(sealed.data), "notes.bin.ed"),
+        },
+    )
+    assert "do not open" in rejected.get_data(as_text=True)
+
+
+def test_system_page_saves_keys_before_encryption():
+    client = _client()
+    ready = client.post("/system", data={"action": "keygen_for", "shared_key": "mysecretkey"})
+    fields = _form(ready.get_data(as_text=True))
+    saved = client.post(
+        "/system",
+        data={
+            "action": "save_keys",
+            "public_key": fields["public_key"],
+            "private_key": fields["private_key"],
+            "shared_key": "mysecretkey",
+        },
+    )
+    text = saved.data.decode("utf-8")
+    assert saved.headers["Content-Type"].startswith("text/plain")
+    assert "encrydecry-keys.txt" in saved.headers["Content-Disposition"]
+    assert f"public_key\n{fields['public_key']}\n" in text
+    assert f"private_key\n{fields['private_key']}\n" in text
+    assert "shared_key\nmysecretkey\n" in text
+
+    missing = client.post("/system", data={"action": "save_keys", "shared_key": "mysecretkey"})
+    assert "before saving" in missing.get_data(as_text=True)

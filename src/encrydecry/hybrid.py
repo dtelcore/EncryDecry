@@ -774,7 +774,8 @@ def _load(text: str) -> dict:
 
 def _field(bundle: dict, name: str) -> bytes:
     value = bundle.get(name)
-    if not isinstance(value, str) or value == "":
+    # AES-GCM ciphertext is empty exactly when the plaintext is empty.
+    if not isinstance(value, str) or (value == "" and name != "ct"):
         raise HybridError("Ciphertext bundle is not valid.")
     try:
         return _unb64(value)

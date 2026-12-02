@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}System — EncryDecry{% endblock %}
+{% block body %}
+  <h1>System — EncryDecry</h1>
+  <p class="banner">Encrypt a file with the public key and your shared key. Decrypt it with the private key and the same shared key. The sealed file carries the public key and the mixer settings. It does not carry the private key or the shared key.</p>
+
+  <form method="post" action="{{ url_for('system') }}" enctype="multipart/form-data">
+    <section>
+      <h2>Keys and shared secret</h2>
+      <label>Public key
+        <textarea class="secret" name="public_key" rows="3" spellcheck="false">{{ public_key }}</textarea>
+      </label>
+      <label>Private key
+        <textarea class="secret" name="private_key" rows="3" spellcheck="false">{{ private_key }}</textarea>
+      </label>
+      <div class="shared-row">
+        <label>Shared key
+          <input name="shared_key" value="{{ shared_key }}" autocomplete="off" spellcheck="false" placeholder="Type your own shared key">
+        </label>
+        <button type="submit" name="action" value="keygen_for">Generate keys for</button>
+        <button type="submit" name="action" value="save_keys">Save keys</button>
+      </div>
+      <p class="hint">Type the shared key, then press Generate keys for. Press Save keys before you encrypt. That download is the copy you need to open the file later. A phrase is hashed to 32 bytes. A 64-character hex string is the raw key. Files here use the same small mixer settings as the hybrid example, and those settings travel inside the sealed file.</p>
+    </section>
+
+    <p class="result {% if result_ok is sameas true %}ok{% elif result_ok is sameas false %}bad{% endif %}">{{ result }}</p>
+
+    <section>
+      <h2>Encrypt a file</h2>
+      <label>File
+        <input type="file" name="plain_file">
+      </label>
+      <div class="actions">
+        <button type="submit" name="action" value="encrypt">Encrypt file</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Decrypt a file</h2>
+      <label>Sealed file
+        <input type="file" name="sealed_file">
+      </label>
+      <div class="actions">
+        <button type="submit" name="action" value="decrypt">Decrypt file</button>
+      </div>
+    </section>
+  </form>
+{% endblock %}

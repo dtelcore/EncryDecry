@@ -6,6 +6,8 @@
 - Added a separate Flask lab with an RSA page and an experimental hybrid page. The terminal app is unchanged.
 - The hybrid page seals messages with AES-256-GCM. The session key comes from compiled ML-KEM-768, X25519, HKDF-SHA256, and a separate 256-bit shared key. The curve, braid, 6-node graph, and Calabi-Yau fold mix the seed. SIKE is not used. The terminal app is unchanged.
 - `python -m encrydecry.app` encrypts and decrypts files with that same hybrid key setup. The sealed file keeps the public key and the mixer settings, and leaves the private key and the shared key out.
+- The web lab System page encrypts and decrypts a file with those keys and downloads the result. Save keys downloads the public key, private key, and shared key before a file is sealed.
+- `docs/REVIEW.md` states the file-seal claim, the container, and the checks in `tests/test_review.py`.
 
 ## 0.0.3
 

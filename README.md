@@ -1,5 +1,7 @@
 # EncryDecry
 
+**This project is an experiment. It has not been audited. Do not use it for production or sensitive data.** [SECURITY.md](SECURITY.md) names which primitives come from vetted libraries. [SPEC.md](SPEC.md) is the hybrid container layout and key schedule.
+
 Interactive terminal app for trying the textbook RSA method in [example.md](example.md). Type two primes and a public exponent, then encrypt a number or a short piece of text and decrypt it again.
 
 The arithmetic lives in [`src/encrydecry/cipher.py`](src/encrydecry/cipher.py). `encrypt` and `decrypt` are the two functions to edit when the method changes. The screen reads those functions, so the rest of the app can stay as it is.
@@ -39,7 +41,7 @@ The browser app is a separate program. It does not start the terminal.
 venv/bin/python -m web
 ```
 
-Open http://127.0.0.1:5000 . RSA is the same textbook lab as the terminal. Hybrid seals the message with AES-256-GCM. The session key is derived from ML-KEM-768, X25519, a 256-bit shared key, and a seed mixed by the curve walk, braid, 6-node graph, and Calabi-Yau fold. The shared key is separate from the keypair. Generate keys, then Encrypt or Round-trip. Ratchet moves the shared key forward so older bundles stay sealed. The KEM and AES implementations are compiled. The page is a local lab. SIKE is not used.
+Open http://127.0.0.1:5000 . RSA is the same textbook lab as the terminal. System — EncryDecry encrypts and decrypts a file with the hybrid public key and your shared key, then downloads the result. Hybrid seals the message with AES-256-GCM. The session key is derived from ML-KEM-768, X25519, a 256-bit shared key, and a seed mixed by the curve walk, braid, 6-node graph, and Calabi-Yau fold. The shared key is separate from the keypair. Generate keys, then Encrypt or Round-trip. Ratchet moves the shared key forward so older bundles stay sealed. The KEM and AES implementations are compiled. The page is a local lab. SIKE is not used.
 
 ## Encrypt a file
 
@@ -75,4 +77,12 @@ If `p`, `q`, or `e` is cleared or is not a whole number, the last good `n`, `φ(
 ```bash
 venv/bin/python -m pip install -e ".[dev]"
 venv/bin/python -m pytest
+```
+
+`tests/supertest/` is the hybrid stress suite. The known-answer vectors are in `tests/supertest/kat/hybrid-aead-v2.json`.
+
+A reviewer of the file seal should read [docs/REVIEW.md](docs/REVIEW.md) and run:
+
+```bash
+venv/bin/python -m pytest -q tests/test_review.py
 ```

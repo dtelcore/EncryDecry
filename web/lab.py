@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from pathlib import Path
 
 from encrydecry.cipher import (
     CipherError,
@@ -17,8 +18,10 @@ from encrydecry.hybrid import (
     HybridError,
     example_keys,
     open_bundle,
+    open_file,
     ratchet_shared_key,
     run_experiment,
+    seal_file,
     seal_message,
 )
 from encrydecry.kem import generate_keypair, generate_shared_key
@@ -503,6 +506,153 @@ def _report_view(report) -> dict:
         "kem_preview": list(report.kem_preview),
         "mixed_preview": list(report.mixed_preview),
     }
+
+
+_SYSTEM_LIMIT = 32
+_SYSTEM: dict[str, dict] = {}
+_SYSTEM_ORDER: list[str] = []
+
+
+def blank_system() -> dict:
+    return {
+        "public_key": "",
+        "private_key": "",
+        "shared_key": "",
+        "result": "Type a shared key, generate keys for it, save the keys, then encrypt or decrypt a file.",
+        "result_ok": None,
+    }
+
+
+def recall_system(session) -> dict:
+    sid = session.get("system_id")
+    if isinstance(sid, str) and sid in _SYSTEM:
+        return _SYSTEM[sid]
+    return remember_system(session, blank_system())
+
+
+def remember_system(session, state: dict) -> dict:
+    sid = session.get("system_id")
+    if not isinstance(sid, str):
+        sid = secrets.token_hex(16)
+        session["system_id"] = sid
+    stored = {key: state.get(key, "") for key in ("public_key", "private_key", "shared_key", "result", "result_ok")}
+    _SYSTEM[sid] = stored
+    if sid in _SYSTEM_ORDER:
+        _SYSTEM_ORDER.remove(sid)
+    _SYSTEM_ORDER.append(sid)
+    while len(_SYSTEM_ORDER) > _SYSTEM_LIMIT:
+        _SYSTEM.pop(_SYSTEM_ORDER.pop(0), None)
+    session.modified = True
+    return stored
+
+
+def handle_system(form: dict, files, state: dict) -> dict:
+    state = dict(state or blank_system())
+    state.pop("download", None)
+    action = form.get("action", "")
+    state["public_key"] = form.get("public_key", "")
+    state["private_key"] = form.get("private_key", "")
+    state["shared_key"] = form.get("shared_key", "")
+
+    if action == "keygen_for":
+        public, private = generate_keypair()
+        state["public_key"] = public
+        state["private_key"] = private
+        typed = state.get("shared_key", "").strip()
+        if typed:
+            state["result"] = "Public and private keys are ready for the shared key you typed."
+        else:
+            state["result"] = "Public and private keys are ready. Type your shared key."
+        state["result_ok"] = None
+        return state
+
+    if action == "save_keys":
+        return _save_keys(state)
+
+    if action == "encrypt":
+        return _seal_upload(state, files)
+    if action == "decrypt":
+        return _open_upload(state, files)
+
+    state["result"] = "Choose Encrypt file or Decrypt file."
+    state["result_ok"] = None
+    return state
+
+
+def _save_keys(state: dict) -> dict:
+    public = state.get("public_key", "").strip()
+    private = state.get("private_key", "").strip()
+    shared = state.get("shared_key", "").strip()
+    if not public or not private or not shared:
+        state["result"] = "Generate keys and type the shared key before saving."
+        state["result_ok"] = False
+        return state
+    text = "\n".join(
+        [
+            "public_key",
+            public,
+            "",
+            "private_key",
+            private,
+            "",
+            "shared_key",
+            shared,
+            "",
+        ]
+    )
+    state["download"] = (text.encode("utf-8"), "encrydecry-keys.txt", "text/plain")
+    state["result"] = "Keys saved. Keep that file. The sealed file does not contain the private key or the shared key."
+    state["result_ok"] = True
+    return state
+
+
+def _seal_upload(state: dict, files) -> dict:
+    upload = files.get("plain_file") if files is not None else None
+    if upload is None or not (upload.filename or "").strip():
+        state["result"] = "Choose a file to encrypt."
+        state["result_ok"] = False
+        return state
+    name = _download_name(upload.filename)
+    try:
+        sealed = seal_file(
+            upload.read(),
+            name,
+            state["public_key"],
+            state["shared_key"],
+        )
+    except HybridError as exc:
+        state["result"] = str(exc)
+        state["result_ok"] = False
+        return state
+    state["download"] = (sealed, name + ".ed")
+    state["result"] = f"Sealed {name}."
+    state["result_ok"] = True
+    return state
+
+
+def _open_upload(state: dict, files) -> dict:
+    upload = files.get("sealed_file") if files is not None else None
+    if upload is None or not (upload.filename or "").strip():
+        state["result"] = "Choose a sealed file to decrypt."
+        state["result_ok"] = False
+        return state
+    try:
+        plain, name = open_file(upload.read(), state["private_key"], state["shared_key"])
+    except HybridError as exc:
+        state["result"] = str(exc)
+        state["result_ok"] = False
+        return state
+    state["download"] = (plain, _download_name(name))
+    state["result"] = f"Opened {state['download'][1]}."
+    state["result_ok"] = True
+    return state
+
+
+def _download_name(name: str) -> str:
+    base = Path(name or "").name.replace("\n", "").replace("\r", "").replace('"', "")
+    if base in ("", ".", ".."):
+        return "file"
+    return base
 
 
 def _remember(state: dict, line: str) -> None:

@@ -1,18 +1,22 @@
-"""Flask lab for the RSA cipher and the hybrid experiment."""
+"""Flask lab for the RSA cipher, the hybrid experiment, and file sealing."""
 
 from __future__ import annotations
 
+from io import BytesIO
 from pathlib import Path
 
-from flask import Flask, redirect, render_template, request, session, url_for
+from flask import Flask, redirect, render_template, request, send_file, session, url_for
 
 from web.figures import decorate
 from web.lab import (
     blank_rsa,
     handle_hybrid,
     handle_rsa,
+    handle_system,
     recall_hybrid,
+    recall_system,
     remember_hybrid,
+    remember_system,
 )
 
 _ROOT = Path(__file__).resolve().parent
@@ -25,6 +29,7 @@ def create_app() -> Flask:
         static_folder=str(_ROOT / "static"),
     )
     app.secret_key = "encrydecry-lab"
+    app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 
     @app.get("/")
     def home():
@@ -52,6 +57,32 @@ def create_app() -> Flask:
         elif report:
             view["report"] = None
         return render_template("hybrid.html", page="hybrid", **view)
+
+    @app.route("/system", methods=["GET", "POST"])
+    def system():
+        state = recall_system(session)
+        if request.method == "POST":
+            state = handle_system(request.form, request.files, state)
+            download = state.pop("download", None)
+            remember_system(session, state)
+            if download:
+                body, name, *extra = download
+                mime = extra[0] if extra else "application/octet-stream"
+                return send_file(
+                    BytesIO(body),
+                    as_attachment=True,
+                    download_name=name,
+                    mimetype=mime,
+                )
+        return render_template("system.html", page="system", **state)
+
+    @app.errorhandler(413)
+    def file_too_large(_error):
+        state = recall_system(session)
+        state["result"] = "That file is larger than 32 MB."
+        state["result_ok"] = False
+        remember_system(session, state)
+        return render_template("system.html", page="system", **state), 413
 
     return app
 
