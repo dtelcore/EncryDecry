@@ -4,8 +4,8 @@ Run this file with the project virtualenv so cryptography and pqcrypto are
 available:
 
     venv/bin/python encrydecry.py keygen --public public.key --private private.key
-    venv/bin/python encrydecry.py encrypt notes.png --public public.key --shared "phrase"
-    venv/bin/python encrydecry.py decrypt notes.png.ed --private private.key --shared "phrase" -o notes-out.png
+    venv/bin/python encrydecry.py encrypt notes.png --public public.key --shared-file shared.txt
+    venv/bin/python encrydecry.py decrypt notes.png.ed --private private.key --shared-file shared.txt -o notes-out.png
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ import sys
 from pathlib import Path
 
 from core import HybridError, generate_keypair, open_file, seal_file
+
+_SHARED_HELP = "Shared key text. Visible in the process list; prefer --shared-file or the prompt."
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     encrypt.add_argument("-o", "--output", type=Path)
     encrypt.add_argument("--public", type=Path)
     encrypt.add_argument("--keys", type=Path, help="Saved key file from the System page.")
-    encrypt.add_argument("--shared")
+    encrypt.add_argument("--shared", help=_SHARED_HELP)
     encrypt.add_argument("--shared-file", type=Path)
     encrypt.add_argument("--force", action="store_true")
 
@@ -45,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     decrypt.add_argument("-o", "--output", type=Path)
     decrypt.add_argument("--private", type=Path)
     decrypt.add_argument("--keys", type=Path, help="Saved key file from the System page.")
-    decrypt.add_argument("--shared")
+    decrypt.add_argument("--shared", help=_SHARED_HELP)
     decrypt.add_argument("--shared-file", type=Path)
     decrypt.add_argument("--force", action="store_true")
 
@@ -66,9 +68,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def _keygen(args: argparse.Namespace) -> int:
     public, private = generate_keypair()
-    _write_secret(args.public, public + "\n", args.force)
+    _write_secret(args.public, (public + "\n").encode("utf-8"), args.force)
     try:
-        _write_secret(args.private, private + "\n", args.force)
+        _write_secret(args.private, (private + "\n").encode("utf-8"), args.force)
     except HybridError:
         if not args.force:
             args.public.unlink(missing_ok=True)
@@ -98,7 +100,7 @@ def _decrypt(args: argparse.Namespace) -> int:
     plain, name = open_file(args.path.read_bytes(), private, shared)
     output = args.output or Path(_safe_name(name))
     _refuse(output, args.force)
-    output.write_bytes(plain)
+    _write_secret(output, plain, args.force)
     print(f"Opened {args.path} as {output}.")
     return 0
 
@@ -160,7 +162,7 @@ def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
-def _write_secret(path: Path, text: str, force: bool) -> None:
+def _write_secret(path: Path, data: bytes, force: bool) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
     if not force:
         flags |= os.O_EXCL
@@ -169,10 +171,13 @@ def _write_secret(path: Path, text: str, force: bool) -> None:
     except FileExistsError:
         raise HybridError(f"{path} already exists. Pass --force to replace it.") from None
     try:
-        os.write(fd, text.encode("utf-8"))
+        os.fchmod(fd, 0o600)
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            view = view[written:]
     finally:
         os.close(fd)
-    os.chmod(path, 0o600)
 
 
 def _refuse(path: Path, force: bool) -> None:
@@ -181,7 +186,7 @@ def _refuse(path: Path, force: bool) -> None:
 
 
 def _safe_name(name: str) -> str:
-    base = Path(name).name
+    base = Path("".join(char for char in name if char.isprintable())).name
     if base in ("", ".", ".."):
         return "decrypted.bin"
     return base

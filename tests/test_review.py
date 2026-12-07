@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from encrydecry import hybrid
 from encrydecry.hybrid import HybridError, open_file, seal_file
 from encrydecry.kem import generate_keypair
 
@@ -74,3 +75,17 @@ def test_a_truncated_file_and_a_missing_shared_key_are_refused():
         open_file(blob[:20], "sk1.not-a-key", shared)
     with pytest.raises(HybridError, match="Shared key is required"):
         seal_file(b"x", "sample.png", public, "  ")
+
+
+def test_a_header_prime_wider_than_16_bits_is_refused_before_any_primality_test(monkeypatch):
+    public, private, shared, _plain, blob = _seal()
+
+    def boom(_n):
+        raise AssertionError("is_prime ran on an oversized header prime")
+
+    monkeypatch.setattr(hybrid, "is_prime", boom)
+    for wide in (65537, 2**31 - 1, 2**4000 + 1, -(2**20)):
+        with pytest.raises(HybridError, match="greater than 2|at most 16 bits"):
+            open_file(_repack(blob, prime=wide), private, shared)
+    with pytest.raises(HybridError, match="at most 16 bits"):
+        seal_file(b"x", "sample.png", public, shared, prime=65537)

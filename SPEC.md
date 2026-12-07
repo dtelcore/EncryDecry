@@ -52,7 +52,7 @@ Each seal draws:
 
 ## Seed mixer
 
-The mixer turns `seed` into `mixed`. Both values later enter the session-key IKM. `p` is the field prime. `a`, `b`, `c`, and `d` are reduced modulo `p` before this step. The walk reduces `x1` and `x2`; the transcript below does not.
+The mixer turns `seed` into `mixed`. Both values later enter the session-key IKM. `p` is the field prime. It must be greater than 2 and at most 16 bits (`p.bit_length() <= 16`, so `p < 65536`); a larger value is rejected before the primality test and before the walk, on seal and on open. `a`, `b`, `c`, and `d` are reduced modulo `p` before this step. The walk reduces `x1` and `x2`; the transcript below does not.
 
 1. Start at `(x1 mod p, x2 mod p)`.
 2. Step `k` times. One step sends `(x1, x2)` to `(x2 mod p, (x1 + poly(x2)) mod p)`, where `poly(x) = x^5 + a x^3 + b x^2 + c x + d` modulo `p`. The final pair is the pair after `k` steps.

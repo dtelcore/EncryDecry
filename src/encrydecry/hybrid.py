@@ -35,6 +35,7 @@ DIM = 24
 SCALE = 8
 MAX_VISIBLE_BOUNCES = 12
 MAX_BOUNCES = 100_000
+MAX_PRIME_BITS = 16
 SEED_LEN = 32
 STRANDS = 4
 ISO_NODES = 6
@@ -692,10 +693,12 @@ def _open_plain(
 
 
 def _curve(prime: int, a: int, b: int, c: int, d: int, k: int) -> Curve:
-    if not is_prime(prime):
-        raise HybridError("The field prime must be a prime number.")
     if prime <= 2:
         raise HybridError("Use a field prime greater than 2.")
+    if prime.bit_length() > MAX_PRIME_BITS:
+        raise HybridError(f"The field prime must be at most {MAX_PRIME_BITS} bits.")
+    if not is_prime(prime):
+        raise HybridError("The field prime must be a prime number.")
     if k < 0:
         raise HybridError("Bounce count k cannot be negative.")
     if k > MAX_BOUNCES:

@@ -1,10 +1,12 @@
-"""Open a localhost connection, echo bytes, and reject a wrong shared key."""
+"""Open a localhost connection, echo bytes, and reject wrong keys and replays."""
 
 from __future__ import annotations
 
 import importlib.util
 import socket
+import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -33,6 +35,10 @@ def main() -> int:
     if not _reject_wrong_shared_key(core, netcon, public, private, shared):
         return 1
     if not _reject_replay(core, netcon, public, private, shared):
+        return 1
+    if not _reject_replayed_handshake(core, netcon, public, private, shared):
+        return 1
+    if not _listener_survives_bad_connections(core, netcon, public, private):
         return 1
     print("connection check passed")
     return 0
@@ -161,9 +167,65 @@ def _reject_wrong_shared_key(core, netcon, public: str, private: str, shared: st
     return True
 
 
+def _reject_replayed_handshake(core, netcon, public: str, private: str, shared: str) -> bool:
+    first = netcon.new_challenge()
+    blob, _client = netcon.client_handshake(public, shared, first)
+    netcon.server_handshake(blob, private, shared, first)
+    try:
+        netcon.server_handshake(blob, private, shared, netcon.new_challenge())
+    except netcon.KeyMismatch:
+        return True
+    print("a recorded handshake opened a new connection", file=sys.stderr)
+    return False
+
+
+def _listener_survives_bad_connections(core, netcon, public: str, private: str) -> bool:
+    with tempfile.TemporaryDirectory() as folder:
+        key = Path(folder) / "private.key"
+        key.write_text(private)
+        shared = Path(folder) / "shared.txt"
+        shared.write_text("netcon-check")
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        listener = subprocess.Popen(
+            [sys.executable, str(HERE / "netcon.py"), "listen", "--private", str(key), "--shared-file", str(shared), "--port", str(port)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            if "Listening" not in listener.stdout.readline():
+                print("the listener did not start", file=sys.stderr)
+                return False
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as junk:
+                junk.sendall(b"GET / HTTP/1.0\r\n\r\n")
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as wrong:
+                wrong.settimeout(5)
+                try:
+                    netcon.client_connect(wrong, public, "wrong-phrase")
+                except core.HybridError:
+                    pass
+                else:
+                    print("the listener accepted a wrong shared key", file=sys.stderr)
+                    return False
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as again:
+                again.settimeout(10)
+                netcon.read_hello(again)
+            if listener.poll() is not None:
+                print("the listener stopped after a bad connection", file=sys.stderr)
+                return False
+            return True
+        finally:
+            listener.kill()
+            listener.wait()
+
+
 def _reject_replay(core, netcon, public: str, private: str, shared: str) -> bool:
-    blob, client = netcon.client_handshake(public, shared)
-    server = netcon.server_handshake(blob, private, shared)
+    challenge = netcon.new_challenge()
+    blob, client = netcon.client_handshake(public, shared, challenge)
+    server = netcon.server_handshake(blob, private, shared, challenge)
     packet = client.seal(b"once")
     if server.open(packet[4:]) != (False, b"once"):
         print("the first frame did not open", file=sys.stderr)

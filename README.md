@@ -45,7 +45,7 @@ Open http://127.0.0.1:5000 . RSA is the same textbook lab as the terminal. Syste
 
 ## Encrypt a file
 
-File sealing uses the same hybrid keys as the web lab. It needs the same installed packages. The whole file is read into memory, sealed, and written as a new `.ed` file. The container stores the public key and the mixer settings. It does not store the private key or the shared key.
+File sealing uses the same hybrid keys as the web lab. It needs the same installed packages. The whole file is read into memory, sealed, and written as a new `.ed` file. The container stores the public key and the mixer settings. It does not store the private key or the shared key. `encrydecry-keys.txt`, `encrydecry-keys to test.txt`, and the two `.ed` files in the repository root are public fixtures for the review example. The working pair is `encrydecry-keys to test.txt` with `Untitled Design (7) (1).png.ed`. They are not keys to reuse.
 
 ```bash
 venv/bin/python -m encrydecry.app keygen --public public.key --private private.key

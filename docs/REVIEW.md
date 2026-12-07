@@ -25,7 +25,7 @@ It does not claim password strength. A shared key of 64 hex characters is used a
 
 It does not claim forward secrecy for a file. Each seal uses a fresh ML-KEM encapsulation and a fresh ephemeral X25519 key, so a later seal does not reuse that encapsulation. The shared key itself stays the same until the operator changes it. The lab ratchet exists for the hybrid page. File sealing does not advance the shared key.
 
-It does not claim a network protocol. There is no session, no identity binding beyond the keys inside one file, and no replay window. The default mixer field is the small public example: prime 17, `a=1`, `b=0`, `c=1`, `d=1`, `x1=2`, `x2=3`, `k=3`. Those values are stored in the file and checked by the tag. They are not secret, and a prime of 17 is not a security parameter.
+It does not claim a network protocol. There is no session, no identity binding beyond the keys inside one file, and no replay window. The default mixer field is the small public example: prime 17, `a=1`, `b=0`, `c=1`, `d=1`, `x1=2`, `x2=3`, `k=3`. Those values are stored in the file and checked by the tag. They are not secret, and a prime of 17 is not a security parameter. The prime is read from the header before the tag is checked, so a prime wider than 16 bits is rejected before the primality test and the walk; the tag check is unchanged.
 
 The web **Save keys** button writes the private key and the shared key to a plaintext file. That file is a test aid. A review of confidentiality assumes that file stays with the operator.
 

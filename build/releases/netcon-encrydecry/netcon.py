@@ -1,16 +1,18 @@
 """Encrypt a connection between a listener and a connector.
 
 The listener holds the private key and the shared key. The connector holds
-the public key and the same shared key. The handshake uses a fresh ML-KEM-768
-encapsulation and a fresh X25519 key. Later frames use a separate HKDF key
-and a counter nonce, so a frame cannot be replayed or reordered.
+the public key and the same shared key. The listener opens with a fresh
+32-byte challenge. The handshake binds that challenge and uses a fresh
+ML-KEM-768 encapsulation and a fresh X25519 key, so a recorded handshake does
+not open a later connection. Later frames use a separate HKDF key and a
+counter nonce, so a frame cannot be replayed or reordered.
 
 The listener binds to 127.0.0.1 unless --host says otherwise. This is a
 channel for two programs you run. It is not a proxy.
 
     python netcon.py keygen --public public.key --private private.key
-    python netcon.py listen --private private.key --shared "phrase" --port 4701
-    python netcon.py connect 127.0.0.1:4701 --public public.key --shared "phrase"
+    python netcon.py listen --private private.key --shared-file shared.txt --port 4701
+    python netcon.py connect 127.0.0.1:4701 --public public.key --shared-file shared.txt
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import queue
 import socket
 import sys
 import threading
+import time
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -33,20 +36,29 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from core import (
     HEADER_LIMIT,
     HybridError,
+    _parse_private,
     generate_keypair,
     open_plain,
+    parse_shared_key,
     seal_plain,
 )
 
 NET_MAGIC = b"EDNC"
-NET_VERSION = 1
-NET_INFO = b"encrydecry-netcon-aead-v1|"
-FRAME_INFO = b"encrydecry-netcon-frame-v1"
+NET_VERSION = 2
+NET_INFO = b"encrydecry-netcon-aead-v2|"
+FRAME_INFO = b"encrydecry-netcon-frame-v2"
 CONFIRM = b"encrydecry-netcon-ok"
-EXTRA = b"netcon\x00handshake"
+EXTRA = b"netcon\x00handshake\x00challenge\x00"
+CHALLENGE_LEN = 32
 MAX_FRAME = 256 * 1024
+HANDSHAKE_TIMEOUT = 10
+MAX_BACKOFF = 60
 _CLIENT = 0x01
 _SERVER = 0x02
+
+
+class KeyMismatch(HybridError):
+    """A well-formed handshake that these keys do not open."""
 
 
 class Channel:
@@ -87,13 +99,28 @@ class Channel:
         return body[0] == 1, body[1:]
 
 
-def client_handshake(public_key: str, shared_key: str) -> tuple[bytes, Channel]:
-    sealed = seal_plain(CONFIRM, public_key, shared_key, info=NET_INFO, extra=EXTRA)
+def new_challenge() -> bytes:
+    return os.urandom(CHALLENGE_LEN)
+
+
+def hello(challenge: bytes) -> bytes:
+    return NET_MAGIC + bytes([NET_VERSION]) + challenge
+
+
+def read_hello(sock: socket.socket) -> bytes:
+    raw = _exact(sock, 5 + CHALLENGE_LEN)
+    if raw[:4] != NET_MAGIC or raw[4] != NET_VERSION:
+        raise HybridError("The listener did not offer an EncryDecry handshake.")
+    return raw[5:]
+
+
+def client_handshake(public_key: str, shared_key: str, challenge: bytes) -> tuple[bytes, Channel]:
+    sealed = seal_plain(CONFIRM, public_key, shared_key, info=NET_INFO, extra=_extra(challenge))
     blob = _pack_handshake(sealed, public_key)
     return blob, Channel(_frame_key(sealed.session, sealed.salt), "client")
 
 
-def server_handshake(blob: bytes, private_key: str, shared_key: str) -> Channel:
+def server_handshake(blob: bytes, private_key: str, shared_key: str, challenge: bytes) -> Channel:
     header, ciphertext = _unpack_handshake(blob)
     try:
         plain, session, salt = open_plain(
@@ -108,7 +135,7 @@ def server_handshake(blob: bytes, private_key: str, shared_key: str) -> Channel:
             header["tag"],
             ciphertext,
             info=NET_INFO,
-            extra=EXTRA,
+            extra=_extra(challenge),
             prime=int(header["prime"]),
             a=int(header["a"]),
             b=int(header["b"]),
@@ -119,9 +146,13 @@ def server_handshake(blob: bytes, private_key: str, shared_key: str) -> Channel:
             k=int(header["k"]),
         )
     except (KeyError, TypeError, ValueError) as exc:
-        raise HybridError("These keys do not open this connection.") from exc
+        raise HybridError("This connection did not offer an EncryDecry handshake.") from exc
+    except HybridError as exc:
+        if str(exc) == "These keys do not open this ciphertext.":
+            raise KeyMismatch("These keys do not open this connection.") from exc
+        raise
     if plain != CONFIRM:
-        raise HybridError("These keys do not open this connection.")
+        raise KeyMismatch("These keys do not open this connection.")
     return Channel(_frame_key(session, salt), "server")
 
 
@@ -150,7 +181,8 @@ def read_frame(sock: socket.socket, channel: Channel) -> tuple[bool, bytes]:
 
 
 def client_connect(sock: socket.socket, public_key: str, shared_key: str) -> Channel:
-    blob, channel = client_handshake(public_key, shared_key)
+    challenge = read_hello(sock)
+    blob, channel = client_handshake(public_key, shared_key, challenge)
     sock.sendall(blob)
     closed, payload = read_frame(sock, channel)
     if closed or payload != b"":
@@ -159,7 +191,9 @@ def client_connect(sock: socket.socket, public_key: str, shared_key: str) -> Cha
 
 
 def server_accept(sock: socket.socket, private_key: str, shared_key: str) -> Channel:
-    channel = server_handshake(read_handshake(sock), private_key, shared_key)
+    challenge = new_challenge()
+    sock.sendall(hello(challenge))
+    channel = server_handshake(read_handshake(sock), private_key, shared_key, challenge)
     sock.sendall(channel.seal(b""))
     return channel
 
@@ -175,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
 
     listen = commands.add_parser("listen", help="Accept one connection and open the chat.")
     listen.add_argument("--private", required=True, type=Path)
-    listen.add_argument("--shared")
+    listen.add_argument("--shared", help="Shared key text. Visible in the process list; prefer --shared-file or the prompt.")
     listen.add_argument("--shared-file", type=Path)
     listen.add_argument("--host", default="127.0.0.1")
     listen.add_argument("--port", type=int, default=4701)
@@ -183,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     connect = commands.add_parser("connect", help="Connect and open the chat.")
     connect.add_argument("address", help="host:port")
     connect.add_argument("--public", required=True, type=Path)
-    connect.add_argument("--shared")
+    connect.add_argument("--shared", help="Shared key text. Visible in the process list; prefer --shared-file or the prompt.")
     connect.add_argument("--shared-file", type=Path)
 
     args = parser.parse_args(argv)
@@ -204,16 +238,33 @@ def main(argv: list[str] | None = None) -> int:
 def _listen(args: argparse.Namespace) -> int:
     private = _read_text(args.private)
     shared = _shared(args)
+    _parse_private(private)
+    parse_shared_key(shared)
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((args.host, args.port))
     server.listen(1)
     print(f"Listening on {args.host}:{args.port}. Waiting for one connection.", flush=True)
-    conn, addr = server.accept()
-    server.close()
+    failures = 0
+    with server:
+        while True:
+            conn, addr = server.accept()
+            try:
+                conn.settimeout(HANDSHAKE_TIMEOUT)
+                channel = server_accept(conn, private, shared)
+            except KeyMismatch as exc:
+                conn.close()
+                failures += 1
+                wait = min(2**failures, MAX_BACKOFF)
+                print(f"Refused {addr[0]}:{addr[1]}: {exc} Next handshake in {wait} s.", file=sys.stderr, flush=True)
+                time.sleep(wait)
+                continue
+            except (HybridError, OSError) as exc:
+                conn.close()
+                print(f"Refused {addr[0]}:{addr[1]}: {exc}", file=sys.stderr, flush=True)
+                continue
+            break
     with conn:
-        conn.settimeout(30)
-        channel = server_accept(conn, private, shared)
         conn.settimeout(None)
         print(f"Accepted {addr[0]}:{addr[1]}. Opening the chat.", flush=True)
         _chat_session(conn, channel)
@@ -439,6 +490,12 @@ def _unpack_handshake(blob: bytes) -> tuple[dict, bytes]:
     if not isinstance(header, dict) or len(ciphertext) != ct_len:
         raise HybridError("This connection did not offer an EncryDecry handshake.")
     return header, ciphertext
+
+
+def _extra(challenge: bytes) -> bytes:
+    if len(challenge) != CHALLENGE_LEN:
+        raise HybridError("The listener challenge must be 32 bytes.")
+    return EXTRA + challenge
 
 
 def _frame_key(session: bytes, salt: bytes) -> bytes:

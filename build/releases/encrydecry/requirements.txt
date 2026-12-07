@@ -1,2 +1,2 @@
-cryptography>=44
-pqcrypto>=0.20
+cryptography==51.0.0
+pqcrypto==1.0.0

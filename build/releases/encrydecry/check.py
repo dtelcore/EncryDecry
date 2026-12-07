@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import stat
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -53,8 +56,34 @@ def main() -> int:
             print("the release could not open a lab container", file=sys.stderr)
             return 1
         print("lab containers match this release")
+    if not _decrypt_output_is_private(release, public, private):
+        return 1
     print("file check passed")
     return 0
+
+
+def _decrypt_output_is_private(release, public: str, private: str) -> bool:
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+        (work / "private.key").write_text(private)
+        (work / "shared.txt").write_text("release-check")
+        (work / "a.ed").write_bytes(release.seal_file(b"secret", "plain.txt", public, "release-check"))
+        (work / "b.ed").write_bytes(release.seal_file(b"secret", "evil\x00name\n.txt", public, "release-check"))
+        for sealed, expected in (("a.ed", "plain.txt"), ("b.ed", "evilname.txt")):
+            done = subprocess.run(
+                [sys.executable, str(HERE / "encrydecry.py"), "decrypt", sealed, "--private", "private.key", "--shared-file", "shared.txt"],
+                cwd=work,
+                capture_output=True,
+                text=True,
+            )
+            restored = work / expected
+            if done.returncode != 0 or not restored.is_file():
+                print(f"decrypt of {sealed} failed: {done.stderr.strip()}", file=sys.stderr)
+                return False
+            if stat.S_IMODE(restored.stat().st_mode) != 0o600:
+                print(f"{expected} is readable by other users", file=sys.stderr)
+                return False
+    return True
 
 
 if __name__ == "__main__":
