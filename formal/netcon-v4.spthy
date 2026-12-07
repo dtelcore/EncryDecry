@@ -5,7 +5,9 @@
  *
  * X25519 is Diffie-Hellman. ML-KEM-1024, Classic McEliece, and HQC-256 are
  * separate abstract KEMs. Ed25519 and ML-DSA-87 are separate signature schemes.
- * HKDF and HMAC are modeled as hashes. "Broken" for a primitive means the
+ * HKDF and HMAC are modeled as hashes. The identity box is sent in the clear:
+ * that only gives the adversary more, so secrecy and agreement proved here hold
+ * for the encrypted box too; identity hiding (G6) is not modeled. "Broken" for a primitive means the
  * adversary obtains every secret key of that primitive, at any time, including
  * after the session (harvest now, decrypt later).
  */
@@ -103,9 +105,8 @@ rule Connector_Respond:
       gate  = h(<'netcon-v4 gate', psk, m1, m2a>)
       th1   = h(<'netcon-v4 th1', m1, m2a, gate>)
       prk   = kdf(th1, <LX^~ec, EX^~ec, ~ks, ~ms, ~ke, ~he, psk>)
-      kid   = h(<'netcon-v4 identity', prk>)
       msg   = <'netcon-v4 connector signature', th1>
-      m2    = <m2a, gate, senc(<cpub, signE(msg, ~ce), signD(msg, ~cd)>, kid)>
+      m2    = <m2a, gate, <cpub, signE(msg, ~ce), signD(msg, ~cd)>>
       th2   = h(<'netcon-v4 th2', m1, m2>)
       kc    = h(<'netcon-v4 c2l', prk, th2>)
       kl    = h(<'netcon-v4 l2c', prk, th2>)
@@ -116,27 +117,24 @@ rule Connector_Respond:
   [ CWait(C, L, kc, kl), !KeyX(~ec), Out(m2),
     !EncK(~ks, LK), !EncM(~ms, LM), !EncK(~ke, EK), !EncH(~he, EH) ]
 
-/* The listener checks the gate, decapsulates, opens the identity box, checks
-   that the connector is authorized, verifies both signatures, and sends M3.
-   Its ephemeral secrets are consumed here and kept nowhere. */
+/* The listener checks the gate, decapsulates, checks that the connector is
+   authorized, verifies both signatures, and sends M3. Its ephemeral secrets
+   are consumed here and kept nowhere. */
 
 rule Listener_Finish:
   let m2a   = <'EDN4', EC, kencK(ks, pkK(~lk)), kencM(ms, pkM(~lm)), kencK(ke, pkK(~ek)), kencH(he, pkH(~eh))>
       gate  = h(<'netcon-v4 gate', psk, m1, m2a>)
       th1   = h(<'netcon-v4 th1', m1, m2a, gate>)
       prk   = kdf(th1, <EC^~lx, EC^~ex, ks, ms, ke, he, psk>)
-      kid   = h(<'netcon-v4 identity', prk>)
       msg   = <'netcon-v4 connector signature', th1>
-      body  = sdec(idbox, kid)
-      m2    = <m2a, gate, idbox>
+      m2    = <m2a, gate, <<PE, PD>, se, sd>>
       th2   = h(<'netcon-v4 th2', m1, m2>)
       kc    = h(<'netcon-v4 c2l', prk, th2>)
       kl    = h(<'netcon-v4 l2c', prk, th2>)
   in
   [ LWait(L, ~ex, ~ek, ~eh, m1), !LSec(L, ~lx, ~lk, ~lm), !PSK(L, psk), !Auth(L, C, <PE, PD>), In(m2) ]
-  --[ Eq(fst(body), <PE, PD>),
-      Eq(verifyE(fst(snd(body)), msg, PE), okE),
-      Eq(verifyD(snd(snd(body)), msg, PD), okD),
+  --[ Eq(verifyE(se, msg, PE), okE),
+      Eq(verifyD(sd, msg, PD), okD),
       CommitL(L, C, kc, kl), RunningL(L, C, kc, kl), SessionKeyL(L, C, kc, kl) ]->
   [ Out(senc('confirm', kl)) ]
 

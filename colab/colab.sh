@@ -41,21 +41,23 @@ latest_asset() {
 
 if ! command -v tamarin-prover >/dev/null; then
   echo "Installing Tamarin..."
-  url=$(latest_asset tamarin-prover/tamarin-prover 'linux[^"]*\.tar\.gz')
+  url=$(latest_asset tamarin-prover/tamarin-prover 'linux64[^"]*\.tar\.gz')
   [[ -n $url ]] || { echo "No Linux Tamarin release found." >&2; exit 1; }
   mkdir -p /tmp/tamarin && curl -fsSL "$url" | tar xz -C /tmp/tamarin
   install -m755 "$(find /tmp/tamarin -name tamarin-prover -type f | head -1)" /usr/local/bin/tamarin-prover
 fi
 
-if ! command -v maude >/dev/null; then
+if ! maude --version >/dev/null 2>&1; then
   echo "Installing Maude..."
-  url=$(latest_asset maude-lang/Maude 'linux[^"]*\.zip')
-  [[ -n $url ]] || { echo "No Linux Maude release found." >&2; exit 1; }
+  url=$(latest_asset maude-lang/Maude 'linux-x86_64\.zip')
+  [[ -n $url ]] || { echo "No Linux x86_64 Maude release found." >&2; exit 1; }
   rm -rf /tmp/maude && mkdir -p /tmp/maude
   curl -fsSL -o /tmp/maude.zip "$url" && unzip -o -q /tmp/maude.zip -d /tmp/maude
-  bin=$(find /tmp/maude -type f -iname 'maude*' ! -name '*.maude' ! -name '*.zip' | head -1)
+  bin=$(find /tmp/maude -type f -name maude | head -1)
+  [[ -n $bin ]] || { echo "The Maude download has no maude program." >&2; exit 1; }
   cp "$(dirname "$bin")"/*.maude /usr/local/bin/
   install -m755 "$bin" /usr/local/bin/maude
+  maude --version >/dev/null 2>&1 || { echo "The installed maude does not run on this machine." >&2; exit 1; }
 fi
 
 check=$(tamarin-prover test 2>&1 || true)
