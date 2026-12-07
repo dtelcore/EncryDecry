@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,13 @@ def main() -> int:
     if not _reject_replay(core, netcon, public, private, shared):
         return 1
     if not _reject_replayed_handshake(core, netcon, public, private, shared):
+        return 1
+    if not _recorded_session_stays_closed_after_key_theft(core, netcon, public, private, shared):
+        return 1
+    if not _known_hosts_pin_and_refuse(core, netcon, public):
+        return 1
+    if netcon.public_from_private(private) != public:
+        print("the listener could not rebuild its public key", file=sys.stderr)
         return 1
     if not _listener_survives_bad_connections(core, netcon, public, private):
         return 1
@@ -168,15 +176,74 @@ def _reject_wrong_shared_key(core, netcon, public: str, private: str, shared: st
 
 
 def _reject_replayed_handshake(core, netcon, public: str, private: str, shared: str) -> bool:
-    first = netcon.new_challenge()
-    blob, _client = netcon.client_handshake(public, shared, first)
-    netcon.server_handshake(blob, private, shared, first)
+    offer, secrets = netcon.new_offer(public)
+    blob, _client = netcon.client_handshake(public, shared, offer)
+    netcon.server_handshake(blob, private, shared, offer, secrets)
+    later, later_secrets = netcon.new_offer(public)
     try:
-        netcon.server_handshake(blob, private, shared, netcon.new_challenge())
+        netcon.server_handshake(blob, private, shared, later, later_secrets)
     except netcon.KeyMismatch:
         return True
     print("a recorded handshake opened a new connection", file=sys.stderr)
     return False
+
+
+def _recorded_session_stays_closed_after_key_theft(core, netcon, public: str, private: str, shared: str) -> bool:
+    offer, secrets = netcon.new_offer(public)
+    blob, client = netcon.client_handshake(public, shared, offer)
+    frame = client.seal(b"recorded secret")
+    server = netcon.server_handshake(blob, private, shared, offer, secrets)
+    if server.open(frame[4:]) != (False, b"recorded secret"):
+        print("the real listener could not open the frame", file=sys.stderr)
+        return False
+    _unused, stolen_later = netcon.new_offer(public)
+    thief = netcon.server_handshake(blob, private, shared, offer, stolen_later)
+    try:
+        thief.open(frame[4:])
+    except core.HybridError:
+        return True
+    print("the static keys alone opened a recorded frame", file=sys.stderr)
+    return False
+
+
+def _known_hosts_pin_and_refuse(core, netcon, public: str) -> bool:
+    other, _other_private = core.generate_keypair()
+    with tempfile.TemporaryDirectory() as folder:
+        pins = Path(folder) / "known_hosts"
+        never = lambda _shown: False  # noqa: E731
+        always = lambda _shown: True  # noqa: E731
+        try:
+            netcon.trust_listener(pins, "h:1", public, None, never)
+        except core.HybridError:
+            pass
+        else:
+            print("an unconfirmed key was trusted", file=sys.stderr)
+            return False
+        if pins.exists():
+            print("a refused key was pinned", file=sys.stderr)
+            return False
+        netcon.trust_listener(pins, "h:1", public, None, always)
+        netcon.trust_listener(pins, "h:1", public, None, never)
+        try:
+            netcon.trust_listener(pins, "h:1", other, None, always)
+        except core.HybridError as exc:
+            if "has changed" not in str(exc):
+                print(f"a changed key gave the wrong refusal: {exc}", file=sys.stderr)
+                return False
+        else:
+            print("a changed listener key was accepted", file=sys.stderr)
+            return False
+        try:
+            netcon.trust_listener(pins, "h:2", other, public, always)
+        except core.HybridError:
+            pass
+        else:
+            print("a key that differs from --public was accepted", file=sys.stderr)
+            return False
+        if stat.S_IMODE(pins.stat().st_mode) != 0o600:
+            print("known_hosts is readable by other users", file=sys.stderr)
+            return False
+    return True
 
 
 def _listener_survives_bad_connections(core, netcon, public: str, private: str) -> bool:
@@ -223,9 +290,9 @@ def _listener_survives_bad_connections(core, netcon, public: str, private: str) 
 
 
 def _reject_replay(core, netcon, public: str, private: str, shared: str) -> bool:
-    challenge = netcon.new_challenge()
-    blob, client = netcon.client_handshake(public, shared, challenge)
-    server = netcon.server_handshake(blob, private, shared, challenge)
+    offer, secrets = netcon.new_offer(public)
+    blob, client = netcon.client_handshake(public, shared, offer)
+    server = netcon.server_handshake(blob, private, shared, offer, secrets)
     packet = client.seal(b"once")
     if server.open(packet[4:]) != (False, b"once"):
         print("the first frame did not open", file=sys.stderr)

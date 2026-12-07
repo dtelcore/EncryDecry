@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from io import BytesIO
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def create_app() -> Flask:
         template_folder=str(_ROOT / "templates"),
         static_folder=str(_ROOT / "static"),
     )
-    app.secret_key = "encrydecry-lab"
+    app.secret_key = os.environ.get("ENCRYDECRY_SECRET", "encrydecry-lab")
     app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 
     @app.get("/")

@@ -1,4 +1,4 @@
-"""Textbook RSA from example.md.
+"""Textbook RSA from docs/example.md.
 
 encrypt and decrypt are the operations to replace when the method changes.
 Everything else is key derivation, range checks, and integer/text conversion.

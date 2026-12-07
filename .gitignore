@@ -6,9 +6,13 @@ dist/
 build/*
 !build/releases/
 !build/releases/**
+build/releases/**/__pycache__/
+build/releases/**/*.py[cod]
+build/releases/**/probe-tmp/
 .venv/
 .venv311/
 venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.DS_Store

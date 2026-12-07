@@ -1,6 +1,6 @@
 # Review notes for the hybrid file seal
 
-This note is the description a reviewer should read before running the tests. It states what the file seal claims, what it does not claim, and which experiment checks each claim. The implementation that this note describes is `seal_file` and `open_file` in `src/encrydecry/hybrid.py`. `geminidecrypt.py` is not that implementation and does not parse this container.
+This note is the description a reviewer should read before running the tests. It states what the file seal claims, what it does not claim, and which experiment checks each claim. The implementation that this note describes is `seal_file` and `open_file` in `src/encrydecry/hybrid.py`. `examples/geminidecrypt.py` is not that implementation and does not parse this container.
 
 The message page uses the same key schedule with a different info string, `encrydecry-hybrid-aead-v2|`. A file sealed here is not a hybrid-page bundle, and a hybrid-page bundle is not a `.ed` file. The byte layout, HKDF inputs, and additional-data transcript are in [SPEC.md](../SPEC.md). [SECURITY.md](../SECURITY.md) states that this project is un-audited.
 
@@ -95,7 +95,7 @@ Each row is one claim and the observation that supports it.
 | A truncated or non-EDHY file fails | `open_file` raises |
 | An empty shared key is refused before sealing | `seal_file` raises |
 
-A review that stops after one successful decrypt has checked the first row only. The decrypt of `Untitled Design (7) (1).png.ed` to `decryptedpng.png` was that first row.
+A review that stops after one successful decrypt has checked the first row only. The decrypt of `examples/fixtures/Untitled Design (7) (1).png.ed` to `examples/fixtures/decryptedpng.png` was that first row.
 
 ## Hands-on repeat of the System page
 

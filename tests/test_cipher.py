@@ -1,4 +1,4 @@
-"""Checks from example.md and the invalid-input cases."""
+"""Checks from docs/example.md and the invalid-input cases."""
 
 import pytest
 

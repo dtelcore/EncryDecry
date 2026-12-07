@@ -1,4 +1,4 @@
-"""Round-trips for the textbook RSA helpers in example.md.
+"""Round-trips for the textbook RSA helpers in docs/example.md.
 
 Those helpers are one modular exponentiation. They have no nonce and no
 authentication tag, so the hybrid tests are the ones that require fresh

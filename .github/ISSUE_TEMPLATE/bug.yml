@@ -1,0 +1,17 @@
+name: Bug
+description: Something in the lab, the file tool, or the tests does not behave as written.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Python version, operating system, and whether you used the terminal, the web lab, or encrydecry-file.
+    validations:
+      required: false

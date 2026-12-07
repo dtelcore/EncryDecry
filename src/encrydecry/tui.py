@@ -1,4 +1,4 @@
-"""Interactive screen for trying the method in example.md."""
+"""Interactive screen for trying the method in docs/example.md."""
 
 from __future__ import annotations
 

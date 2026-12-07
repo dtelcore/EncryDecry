@@ -1,0 +1,10 @@
+name: Feature
+description: A change to the terminal, the web lab, the file tool, or the tests.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should change
+      description: What you want to be able to do, and which part of the project it belongs to.
+    validations:
+      required: true

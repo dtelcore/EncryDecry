@@ -1,11 +1,13 @@
 """Encrypt a connection between a listener and a connector.
 
 The listener holds the private key and the shared key. The connector holds
-the public key and the same shared key. The listener opens with a fresh
-32-byte challenge. The handshake binds that challenge and uses a fresh
-ML-KEM-768 encapsulation and a fresh X25519 key, so a recorded handshake does
-not open a later connection. Later frames use a separate HKDF key and a
-counter nonce, so a frame cannot be replayed or reordered.
+the shared key and either the public key or a pinned fingerprint. The
+listener opens with a fresh challenge, its static public key, and fresh
+ephemeral ML-KEM-768 and X25519 keys. The connector encapsulates to both the
+static and the ephemeral keys, and the handshake binds every field. A
+recorded handshake does not open a later connection, and the frame key needs
+the ephemeral secrets, which the listener drops after the handshake. Later
+frames use a counter nonce, so a frame cannot be replayed or reordered.
 
 The listener binds to 127.0.0.1 unless --host says otherwise. This is a
 channel for two programs you run. It is not a proxy.
@@ -18,8 +20,10 @@ channel for two programs you run. It is not a proxy.
 from __future__ import annotations
 
 import argparse
+import base64
 import curses
 import getpass
+import hashlib
 import json
 import os
 import queue
@@ -27,16 +31,29 @@ import socket
 import sys
 import threading
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from pqcrypto.kem.ml_kem_768 import decaps as mlkem_decaps
+from pqcrypto.kem.ml_kem_768 import encaps as mlkem_encaps
+from pqcrypto.kem.ml_kem_768 import keygen as mlkem_keygen
 
 from core import (
     HEADER_LIMIT,
+    MLKEM_PK,
+    PK_MARK,
+    X_LEN,
     HybridError,
+    _b64,
     _parse_private,
+    _parse_public,
+    _public_bytes,
+    _unb64,
     generate_keypair,
     open_plain,
     parse_shared_key,
@@ -44,12 +61,16 @@ from core import (
 )
 
 NET_MAGIC = b"EDNC"
-NET_VERSION = 2
-NET_INFO = b"encrydecry-netcon-aead-v2|"
-FRAME_INFO = b"encrydecry-netcon-frame-v2"
+NET_VERSION = 3
+NET_INFO = b"encrydecry-netcon-aead-v3|"
+FRAME_INFO = b"encrydecry-netcon-frame-v3"
 CONFIRM = b"encrydecry-netcon-ok"
-EXTRA = b"netcon\x00handshake\x00challenge\x00"
+EXTRA = b"netcon\x00handshake\x00offer\x00"
 CHALLENGE_LEN = 32
+MLKEM_CT = 1088
+_MLKEM_PK_AT = 1152
+_OFFER_LEN = CHALLENGE_LEN + MLKEM_PK + X_LEN + MLKEM_PK + X_LEN
+DEFAULT_KNOWN_HOSTS = Path.home() / ".encrydecry" / "netcon_known_hosts"
 MAX_FRAME = 256 * 1024
 HANDSHAKE_TIMEOUT = 10
 MAX_BACKOFF = 60
@@ -99,29 +120,104 @@ class Channel:
         return body[0] == 1, body[1:]
 
 
-def new_challenge() -> bytes:
-    return os.urandom(CHALLENGE_LEN)
+@dataclass(frozen=True)
+class Offer:
+    """What the listener sends first. Every field is public."""
+
+    challenge: bytes
+    public_key: str
+    eph_mlkem: bytes
+    eph_x25519: bytes
+
+    def encode(self) -> bytes:
+        static_mlkem, static_x = _parse_public(self.public_key)
+        return self.challenge + static_mlkem + static_x + self.eph_mlkem + self.eph_x25519
 
 
-def hello(challenge: bytes) -> bytes:
-    return NET_MAGIC + bytes([NET_VERSION]) + challenge
+@dataclass(frozen=True)
+class OfferSecrets:
+    """The listener's ephemeral secrets for one connection."""
+
+    eph_mlkem: bytes
+    eph_x25519: X25519PrivateKey
 
 
-def read_hello(sock: socket.socket) -> bytes:
-    raw = _exact(sock, 5 + CHALLENGE_LEN)
+def public_from_private(private_key: str) -> str:
+    mlkem_sk, x_sk = _parse_private(private_key)
+    mlkem_pk = mlkem_sk[_MLKEM_PK_AT : _MLKEM_PK_AT + MLKEM_PK]
+    x_pk = _public_bytes(X25519PrivateKey.from_private_bytes(x_sk).public_key())
+    return PK_MARK + _b64(mlkem_pk + x_pk)
+
+
+def fingerprint(public_key: str) -> str:
+    mlkem_pk, x_pk = _parse_public(public_key)
+    digest = hashlib.sha256(mlkem_pk + x_pk).digest()
+    return "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
+
+
+def new_offer(public_key: str) -> tuple[Offer, OfferSecrets]:
+    eph_pk, eph_sk = mlkem_keygen()
+    eph_x = X25519PrivateKey.generate()
+    offer = Offer(
+        challenge=os.urandom(CHALLENGE_LEN),
+        public_key=public_key,
+        eph_mlkem=bytes(eph_pk),
+        eph_x25519=_public_bytes(eph_x.public_key()),
+    )
+    return offer, OfferSecrets(eph_mlkem=bytes(eph_sk), eph_x25519=eph_x)
+
+
+def hello(offer: Offer) -> bytes:
+    return NET_MAGIC + bytes([NET_VERSION]) + offer.encode()
+
+
+def read_hello(sock: socket.socket) -> Offer:
+    raw = _exact(sock, 5 + _OFFER_LEN)
     if raw[:4] != NET_MAGIC or raw[4] != NET_VERSION:
         raise HybridError("The listener did not offer an EncryDecry handshake.")
-    return raw[5:]
+    body = raw[5:]
+    at = CHALLENGE_LEN
+    static = body[at : at + MLKEM_PK + X_LEN]
+    at += MLKEM_PK + X_LEN
+    return Offer(
+        challenge=body[:CHALLENGE_LEN],
+        public_key=PK_MARK + _b64(static),
+        eph_mlkem=body[at : at + MLKEM_PK],
+        eph_x25519=body[at + MLKEM_PK :],
+    )
 
 
-def client_handshake(public_key: str, shared_key: str, challenge: bytes) -> tuple[bytes, Channel]:
-    sealed = seal_plain(CONFIRM, public_key, shared_key, info=NET_INFO, extra=_extra(challenge))
-    blob = _pack_handshake(sealed, public_key)
-    return blob, Channel(_frame_key(sealed.session, sealed.salt), "client")
+def client_handshake(public_key: str, shared_key: str, offer: Offer) -> tuple[bytes, Channel]:
+    if offer.public_key != public_key:
+        raise HybridError(
+            f"The listener offered key {fingerprint(offer.public_key)}, not {fingerprint(public_key)}."
+        )
+    try:
+        eph_ct, ss_pq = mlkem_encaps(offer.eph_mlkem)
+        mine = X25519PrivateKey.generate()
+        ss_ecdh = mine.exchange(X25519PublicKey.from_public_bytes(offer.eph_x25519))
+    except ValueError as exc:
+        raise HybridError("The listener sent an unusable ephemeral key.") from exc
+    eph_ct = bytes(eph_ct)
+    mine_public = _public_bytes(mine.public_key())
+    sealed = seal_plain(
+        CONFIRM, public_key, shared_key, info=NET_INFO, extra=_extra(offer, eph_ct, mine_public)
+    )
+    blob = _pack_handshake(sealed, public_key, eph_ct, mine_public)
+    return blob, Channel(_frame_key(sealed.session, bytes(ss_pq) + ss_ecdh, sealed.salt), "client")
 
 
-def server_handshake(blob: bytes, private_key: str, shared_key: str, challenge: bytes) -> Channel:
+def server_handshake(
+    blob: bytes, private_key: str, shared_key: str, offer: Offer, secrets: OfferSecrets
+) -> Channel:
     header, ciphertext = _unpack_handshake(blob)
+    try:
+        eph_ct = _unb64(header["eph_mlkem_ct"])
+        their_x = _unb64(header["eph_x25519_client"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HybridError("This connection did not offer an EncryDecry handshake.") from exc
+    if len(eph_ct) != MLKEM_CT or len(their_x) != X_LEN:
+        raise HybridError("This connection did not offer an EncryDecry handshake.")
     try:
         plain, session, salt = open_plain(
             header["public_key"],
@@ -135,7 +231,7 @@ def server_handshake(blob: bytes, private_key: str, shared_key: str, challenge: 
             header["tag"],
             ciphertext,
             info=NET_INFO,
-            extra=_extra(challenge),
+            extra=_extra(offer, eph_ct, their_x),
             prime=int(header["prime"]),
             a=int(header["a"]),
             b=int(header["b"]),
@@ -153,7 +249,12 @@ def server_handshake(blob: bytes, private_key: str, shared_key: str, challenge: 
         raise
     if plain != CONFIRM:
         raise KeyMismatch("These keys do not open this connection.")
-    return Channel(_frame_key(session, salt), "server")
+    try:
+        ss_pq = bytes(mlkem_decaps(secrets.eph_mlkem, eph_ct))
+        ss_ecdh = secrets.eph_x25519.exchange(X25519PublicKey.from_public_bytes(their_x))
+    except ValueError as exc:
+        raise HybridError("This connection did not offer an EncryDecry handshake.") from exc
+    return Channel(_frame_key(session, ss_pq + ss_ecdh, salt), "server")
 
 
 def read_handshake(sock: socket.socket) -> bytes:
@@ -180,9 +281,18 @@ def read_frame(sock: socket.socket, channel: Channel) -> tuple[bool, bytes]:
     return channel.open(_exact(sock, length))
 
 
-def client_connect(sock: socket.socket, public_key: str, shared_key: str) -> Channel:
-    challenge = read_hello(sock)
-    blob, channel = client_handshake(public_key, shared_key, challenge)
+def client_connect(
+    sock: socket.socket,
+    public_key: str | None,
+    shared_key: str,
+    trust: Callable[[str], str] | None = None,
+) -> Channel:
+    offer = read_hello(sock)
+    if trust is not None:
+        public_key = trust(offer.public_key)
+    if public_key is None:
+        raise HybridError("No public key was trusted for this listener.")
+    blob, channel = client_handshake(public_key, shared_key, offer)
     sock.sendall(blob)
     closed, payload = read_frame(sock, channel)
     if closed or payload != b"":
@@ -191,11 +301,44 @@ def client_connect(sock: socket.socket, public_key: str, shared_key: str) -> Cha
 
 
 def server_accept(sock: socket.socket, private_key: str, shared_key: str) -> Channel:
-    challenge = new_challenge()
-    sock.sendall(hello(challenge))
-    channel = server_handshake(read_handshake(sock), private_key, shared_key, challenge)
+    offer, secrets = new_offer(public_from_private(private_key))
+    sock.sendall(hello(offer))
+    try:
+        channel = server_handshake(read_handshake(sock), private_key, shared_key, offer, secrets)
+    finally:
+        del secrets
     sock.sendall(channel.seal(b""))
     return channel
+
+
+def trust_listener(
+    known_hosts: Path,
+    address: str,
+    offered: str,
+    expected: str | None,
+    ask: Callable[[str], bool],
+) -> str:
+    """Pin the listener key for ``address`` on first use and refuse a changed key after."""
+    shown = fingerprint(offered)
+    if expected is not None and offered != expected:
+        raise HybridError(
+            f"The listener at {address} offered key {shown}, not the key in --public "
+            f"({fingerprint(expected)}). Refusing."
+        )
+    pinned = _known_key(known_hosts, address)
+    if pinned is not None:
+        if pinned != shown:
+            raise HybridError(
+                f"WARNING: the key for {address} has changed. Pinned {pinned}, offered {shown}. "
+                f"Someone may be intercepting this connection. Refusing. If the listener really "
+                f"has a new key, confirm its fingerprint with the operator and remove the "
+                f"{address} line from {known_hosts}."
+            )
+        return offered
+    if expected is None and not ask(shown):
+        raise HybridError(f"The key {shown} for {address} was not trusted.")
+    _remember_key(known_hosts, address, shown)
+    return offered
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -216,7 +359,8 @@ def main(argv: list[str] | None = None) -> int:
 
     connect = commands.add_parser("connect", help="Connect and open the chat.")
     connect.add_argument("address", help="host:port")
-    connect.add_argument("--public", required=True, type=Path)
+    connect.add_argument("--public", type=Path, help="Listener public key. Without it, the key comes from known_hosts or a confirmed prompt.")
+    connect.add_argument("--known-hosts", type=Path, default=DEFAULT_KNOWN_HOSTS, help="Pinned listener keys.")
     connect.add_argument("--shared", help="Shared key text. Visible in the process list; prefer --shared-file or the prompt.")
     connect.add_argument("--shared-file", type=Path)
 
@@ -244,7 +388,11 @@ def _listen(args: argparse.Namespace) -> int:
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((args.host, args.port))
     server.listen(1)
-    print(f"Listening on {args.host}:{args.port}. Waiting for one connection.", flush=True)
+    print(
+        f"Listening on {args.host}:{args.port}. Waiting for one connection. "
+        f"Key fingerprint {fingerprint(public_from_private(private))}",
+        flush=True,
+    )
     failures = 0
     with server:
         while True:
@@ -273,11 +421,16 @@ def _listen(args: argparse.Namespace) -> int:
 
 def _connect(args: argparse.Namespace) -> int:
     host, port = _split_address(args.address)
-    public = _read_text(args.public)
+    public = _read_text(args.public) if args.public is not None else None
     shared = _shared(args)
+    address = f"{host}:{port}"
+
+    def trust(offered: str) -> str:
+        return trust_listener(args.known_hosts, address, offered, public, _ask_trust)
+
     conn = socket.create_connection((host, port), timeout=30)
     with conn:
-        channel = client_connect(conn, public, shared)
+        channel = client_connect(conn, None, shared, trust=trust)
         conn.settimeout(None)
         print(f"Connected to {host}:{port}. Opening the chat.", flush=True)
         _chat_session(conn, channel)
@@ -443,7 +596,7 @@ def _draw_chat(
     screen.refresh()
 
 
-def _pack_handshake(sealed, public_key: str) -> bytes:
+def _pack_handshake(sealed, public_key: str, eph_ct: bytes, client_x: bytes) -> bytes:
     header = {
         "v": NET_VERSION,
         "public_key": public_key,
@@ -461,6 +614,8 @@ def _pack_handshake(sealed, public_key: str) -> bytes:
         "wrapped_seed": sealed.wrapped_b64,
         "nonce": _b64(sealed.nonce),
         "tag": _b64(sealed.tag),
+        "eph_mlkem_ct": _b64(eph_ct),
+        "eph_x25519_client": _b64(client_x),
     }
     raw = json.dumps(header, separators=(",", ":")).encode("utf-8")
     ciphertext = sealed.ciphertext
@@ -492,20 +647,42 @@ def _unpack_handshake(blob: bytes) -> tuple[dict, bytes]:
     return header, ciphertext
 
 
-def _extra(challenge: bytes) -> bytes:
-    if len(challenge) != CHALLENGE_LEN:
-        raise HybridError("The listener challenge must be 32 bytes.")
-    return EXTRA + challenge
+def _extra(offer: Offer, eph_ct: bytes, client_x: bytes) -> bytes:
+    if len(offer.challenge) != CHALLENGE_LEN or len(eph_ct) != MLKEM_CT or len(client_x) != X_LEN:
+        raise HybridError("The handshake fields have the wrong length.")
+    return EXTRA + offer.encode() + eph_ct + client_x
 
 
-def _frame_key(session: bytes, salt: bytes) -> bytes:
-    return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=FRAME_INFO).derive(session)
+def _known_key(path: Path, address: str) -> str | None:
+    if not path.is_file():
+        return None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == address:
+            return parts[1]
+    return None
 
 
-def _b64(data: bytes) -> str:
-    import base64
+def _remember_key(path: Path, address: str, shown: str) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        os.write(fd, f"{address} {shown}\n".encode("utf-8"))
+    finally:
+        os.close(fd)
 
-    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+def _ask_trust(shown: str) -> bool:
+    if not sys.stdin.isatty():
+        print("This listener is not in known_hosts. Pass --public, or run in a terminal to confirm it.", file=sys.stderr)
+        return False
+    print(f"The listener key fingerprint is {shown}.")
+    print("Compare it with the fingerprint the listener operator reads to you.")
+    return input("Type yes to trust it: ").strip() == "yes"
+
+
+def _frame_key(session: bytes, ephemeral: bytes, salt: bytes) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=FRAME_INFO).derive(session + ephemeral)
 
 
 def _exact(sock: socket.socket, count: int) -> bytes:
@@ -530,6 +707,7 @@ def _keygen(args: argparse.Namespace) -> int:
             args.public.unlink(missing_ok=True)
         raise
     print(f"Wrote {args.public} and {args.private}.")
+    print(f"Key fingerprint {fingerprint(public)}")
     print("The connector needs the public key. The listener needs the private key. Both need the shared key.")
     return 0
 

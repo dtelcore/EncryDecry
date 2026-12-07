@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added `lightspeed/` as the clone path for testing and reviewing. `bash lightspeed/review.sh` runs the file-seal claims and opens the public fixture.
+- Added an MIT license, contributing notes, editor settings, and a GitHub Actions test workflow. `make start` creates the virtualenv and installs the package. `encrydecry-file` is the file seal command after that install. Review fixtures live in `examples/fixtures/`. The textbook write-up is `docs/example.md`.
 - Added this changelog, the README, and `requirements.txt`.
 - Added a separate Flask lab with an RSA page and an experimental hybrid page. The terminal app is unchanged.
 - The hybrid page seals messages with AES-256-GCM. The session key comes from compiled ML-KEM-768, X25519, HKDF-SHA256, and a separate 256-bit shared key. The curve, braid, 6-node graph, and Calabi-Yau fold mix the seed. SIKE is not used. The terminal app is unchanged.
@@ -24,4 +26,4 @@
 
 ## 0.0.1
 
-- Initial package layout and the textbook RSA helpers from example.md.
+- Initial package layout and the textbook RSA helpers from docs/example.md.
