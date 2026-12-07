@@ -11,6 +11,7 @@
 - The web lab System page encrypts and decrypts a file with those keys and downloads the result. Save keys downloads the public key, private key, and shared key before a file is sealed.
 - `docs/REVIEW.md` states the file-seal claim, the container, and the checks in `tests/test_review.py`.
 - `build/releases/encrydecry` is a standalone file seal that opens the lab's `.ed` files. `build/releases/netcon-encrydecry` is a separate encrypted connection between a listener and a connector.
+- Netcon is now wire version 4, specified in `docs/netcon-v4.md`. It uses X25519, ML-KEM-1024, Classic McEliece, and HQC-256 for key exchange, and Ed25519 plus ML-DSA-87 for connector authentication. A mandatory 256-bit shared key gates every connection, and records are a fixed 4096 bytes with rekeying. `protocol.py` is the reference implementation, and `vectors/netcon-v4.json` holds the test vectors. Version 3 keys and peers no longer work.
 
 ## 0.0.3
 

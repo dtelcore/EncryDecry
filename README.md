@@ -80,7 +80,7 @@ venv/bin/encrydecry-file decrypt notes.txt.ed --private private.key --shared "yo
 
 ## Releases
 
-`build/releases/encrydecry` is the file tool on its own. It reads and writes the same `.ed` containers as the System page. `build/releases/netcon-encrydecry` is a separate connection tool: a listener with the private key and a connector with the public key. Both sides use the shared key. It binds to `127.0.0.1` unless you choose another host.
+`build/releases/encrydecry` is the file tool on its own. It reads and writes the same `.ed` containers as the System page. `build/releases/netcon-encrydecry` is a separate connection tool, netcon wire version 4 (`docs/netcon-v4.md`). A listener holds its secret key and a list of authorized connector fingerprints. A connector holds its own identity and the listener's public key file. Both sides use a 64-hex shared key. It binds to `127.0.0.1` unless you choose another host.
 
 ```bash
 venv/bin/python build/releases/encrydecry/check.py
