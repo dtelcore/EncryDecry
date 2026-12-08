@@ -1,0 +1,26 @@
+[package]
+name = "encrydecry-web"
+version = "0.1.0"
+edition = "2021"
+description = "Local EncryDecry lab. The Python web app remains the reference."
+publish = false
+
+[[bin]]
+name = "encrydecry-web"
+path = "src/main.rs"
+
+[dependencies]
+encrydecry-hybrid = { path = "../encrydecry-hybrid" }
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
+minijinja = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cookie = "0.18"
+hmac = "0.12"
+sha2 = "0.10"
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
+getrandom = "0.2"
+subtle = "2"

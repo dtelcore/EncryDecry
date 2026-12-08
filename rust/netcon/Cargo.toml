@@ -1,0 +1,19 @@
+[package]
+name = "netcon"
+version = "0.1.0"
+edition = "2021"
+description = "Netcon version 4 chat program. Python netcon.py remains the reference."
+publish = false
+
+[[bin]]
+name = "netcon"
+path = "src/main.rs"
+
+[dependencies]
+netcon-v4 = { path = "../netcon-v4" }
+clap = { version = "4", features = ["derive"] }
+ratatui = "0.29"
+crossterm = "0.28"
+base64 = "0.22"
+rpassword = "7"
+socket2 = "0.5"

@@ -2,11 +2,11 @@
 
 This note is the description a reviewer should read before running the tests. It states what the file seal claims, what it does not claim, and which experiment checks each claim. The implementation that this note describes is `seal_file` and `open_file` in `src/encrydecry/hybrid.py`. `examples/geminidecrypt.py` is not that implementation and does not parse this container.
 
-The message page uses the same key schedule with a different info string, `encrydecry-hybrid-aead-v2|`. A file sealed here is not a hybrid-page bundle, and a hybrid-page bundle is not a `.ed` file. The byte layout, HKDF inputs, and additional-data transcript are in [SPEC.md](../SPEC.md). [SECURITY.md](../SECURITY.md) states that this project is un-audited.
+The message page uses the same key schedule with a different info string, `encrydecry-hybrid-aead-v3|`. A file sealed here is not a hybrid-page bundle, and a hybrid-page bundle is not a `.ed` file. The byte layout, HKDF inputs, and additional-data transcript are in [SPEC.md](../SPEC.md). [SECURITY.md](../SECURITY.md) states that this project is un-audited.
 
 ## What a reviewer is asked to accept
 
-A `.ed` file hides its bytes from someone who lacks either the private key or the shared key. Changing the ciphertext, the tag, the encapsulated key, the ephemeral X25519 public key, the wrapped seed, the salt, the nonce, the stored file name, or a mixer parameter that changes the transcript makes `open_file` reject the file. The coefficients `a`, `b`, `c`, and `d` enter that transcript after reduction modulo `prime`, so `a` and `a + prime` are the same parameter.
+A `.ed` file hides its bytes from someone who lacks either the private key or the shared key. Changing the ciphertext, the tag, the encapsulated key, the ephemeral X25519 public key, the wrapped seed, the salt, the nonce, or the stored file name makes `open_file` reject the file. Containers are version 2. Version 1 files, which used a seed mixer, do not open.
 
 Those two sentences are the whole claim. They rest on four published pieces used as specified by their libraries:
 
@@ -15,17 +15,17 @@ Those two sentences are the whole claim. They rest on four published pieces used
 - HKDF-SHA256 through OpenSSL
 - AES-256-GCM through OpenSSL
 
-The curve walk, the 4-strand braid, the 6-node graph, and the Calabi-Yau fold mix a 32-byte seed under the shared key. They are a keyed permutation with an inverse in `unmix_seed`. They are not a hardness assumption. A review that treats them as the source of confidentiality is reviewing a different design. SIKE is not used.
+The seed is wrapped directly under the KEM shared secrets. There is no mixer and no extra hardness assumption. SIKE is not used.
 
 ## What a reviewer should not accept
 
-This note does not claim a reduction proof. It does not claim that the Python process is constant-time. Parsing, JSON, and the mixer run in Python. The compiled KEM and AES calls are the constant-time parts.
+This note does not claim a reduction proof. It does not claim that the Python process is constant-time. Parsing and JSON run in Python. The compiled KEM and AES calls are the constant-time parts.
 
 It does not claim password strength. A shared key of 64 hex characters is used as 32 raw bytes. Any other text, including `mysecretkey2`, is `SHA-256` of the UTF-8 string with no salt and no stretching. A short phrase is only as strong as a guess of that phrase.
 
 It does not claim forward secrecy for a file. Each seal uses a fresh ML-KEM encapsulation and a fresh ephemeral X25519 key, so a later seal does not reuse that encapsulation. The shared key itself stays the same until the operator changes it. The lab ratchet exists for the hybrid page. File sealing does not advance the shared key.
 
-It does not claim a network protocol. There is no session, no identity binding beyond the keys inside one file, and no replay window. The default mixer field is the small public example: prime 17, `a=1`, `b=0`, `c=1`, `d=1`, `x1=2`, `x2=3`, `k=3`. Those values are stored in the file and checked by the tag. They are not secret, and a prime of 17 is not a security parameter. The prime is read from the header before the tag is checked, so a prime wider than 16 bits is rejected before the primality test and the walk; the tag check is unchanged.
+It does not claim a network protocol. There is no session, no identity binding beyond the keys inside one file, and no replay window.
 
 The web **Save keys** button writes the private key and the shared key to a plaintext file. That file is a test aid. A review of confidentiality assumes that file stays with the operator.
 
@@ -45,27 +45,26 @@ The shared key is not an input to key generation and is not written into either 
 `seal_file(plain, name, public_key, shared_key)` does the following.
 
 1. Draw a 32-byte seed and a 32-byte salt.
-2. Mix the seed with the shared key, the salt, and the mixer parameters. Call the result `mixed`.
-3. ML-KEM-768 encapsulate to the public key, producing `ss_pq` and `mlkem_ct`.
-4. Generate an ephemeral X25519 key, exchange it with the static X25519 public key, and keep `ss_ecdh` and `eph_x25519`.
-5. Wrap `mixed` under HKDF-SHA256 of `ss_pq || ss_ecdh`, salt `salt`, info `encrydecry-seed-wrap-v1`, then AES-256-GCM with a fresh 12-byte nonce and additional data `salt`.
-6. Build the transcript, a SHA-256 of length-prefixed parts, in order: the public-key text, `salt`, `mlkem_ct`, `eph_x25519`, the wrapped seed, the ASCII mixer line `prime,a,b,c,d,x1,x2,k` after reducing `a,b,c,d` modulo `prime`, and the file nonce. For a file, one more part is appended: `name` plus a zero byte plus the UTF-8 file name.
-7. Derive the session key with HKDF-SHA256. The input keying material is `ss_pq || ss_ecdh || mixed || seed || psk`. The salt is `salt`. The info is `encrydecry-file-aead-v1|` followed by the transcript.
-8. Encrypt the file bytes with AES-256-GCM under that session key. The nonce is 12 random bytes. The additional data is the transcript. The last 16 bytes are the tag and are stored separately from the ciphertext.
+2. ML-KEM-768 encapsulate to the public key, producing `ss_pq` and `mlkem_ct`.
+3. Generate an ephemeral X25519 key, exchange it with the static X25519 public key, and keep `ss_ecdh` and `eph_x25519`.
+4. Wrap the seed under HKDF-SHA256 of `ss_pq || ss_ecdh`, salt `salt`, info `encrydecry-seed-wrap-v1`, then AES-256-GCM with a fresh 12-byte nonce and additional data `salt`.
+5. Build the transcript, a SHA-256 of length-prefixed parts, in order: the public-key text, `salt`, `mlkem_ct`, `eph_x25519`, the wrapped seed, and the file nonce. For a file, one more part is appended: `name` plus a zero byte plus the UTF-8 file name.
+6. Derive the session key with HKDF-SHA256. The input keying material is `ss_pq || ss_ecdh || seed || psk`. The salt is `salt`. The info is `encrydecry-file-aead-v2|` followed by the transcript.
+7. Encrypt the file bytes with AES-256-GCM under that session key. The nonce is 12 random bytes. The additional data is the transcript. The last 16 bytes are the tag and are stored separately from the ciphertext.
 
 ## Container
 
 ```
 4 bytes  ASCII EDHY
-1 byte   version 1
+1 byte   version 2
 4 bytes  header length, big-endian
 N bytes  JSON header, UTF-8, no extra whitespace
 rest     AES-GCM ciphertext, without the tag
 ```
 
-The header carries `v`, `name`, `public_key`, `prime`, `a`, `b`, `c`, `d`, `x1`, `x2`, `k`, and unpadded URL-safe base64 of `salt`, `mlkem_ct`, `eph_x25519`, `wrapped_seed`, `nonce`, and `tag`. A header longer than 65536 bytes is rejected.
+The header carries `v`, `name`, `public_key`, and unpadded URL-safe base64 of `salt`, `mlkem_ct`, `eph_x25519`, `wrapped_seed`, `nonce`, and `tag`. A header longer than 65536 bytes is rejected. An outer version byte of 1 is refused.
 
-`open_file` reads those fields, decapsulates, unwraps, unmixes, rebuilds the transcript, and checks the tag. A wrong key and a tampered field both end as `HybridError`. Messages that say a required value is missing are left as that missing-value error.
+`open_file` reads those fields, decapsulates, unwraps the seed, rebuilds the transcript, and checks the tag. A wrong key and a tampered field both end as `HybridError`. Messages that say a required value is missing are left as that missing-value error.
 
 ## How a reviewer should test
 
@@ -91,7 +90,7 @@ Each row is one claim and the observation that supports it.
 | A different private key fails | `open_file` raises |
 | One flipped ciphertext byte fails | `open_file` raises |
 | A changed stored file name fails | `open_file` raises |
-| A changed mixer prime fails | `open_file` raises |
+| A version 1 file fails | `open_file` raises |
 | A truncated or non-EDHY file fails | `open_file` raises |
 | An empty shared key is refused before sealing | `seal_file` raises |
 
@@ -131,4 +130,4 @@ Guessing `mysecretkey2` is a break of that phrase, not of ML-KEM-768 or AES-256-
 
 ## What this review still leaves open
 
-Nobody has written a second implementation from this note and compared containers. Nobody has reviewed the Python mixer for timing. The file format has no version negotiation beyond rejecting a version byte other than 1. There is no statement yet for an encrypted connection. A connection would need its own transcript, a fresh encapsulation per session, and a rule for nonces. It should not reuse a file container as a packet.
+Nobody has written a second implementation from this note and compared containers. The file format has no version negotiation beyond rejecting a version byte other than 2. The encrypted connection is netcon version 4, specified in [docs/netcon-v4.md](netcon-v4.md). It does not reuse a file container as a packet.

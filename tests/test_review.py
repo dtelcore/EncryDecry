@@ -7,7 +7,6 @@ import json
 
 import pytest
 
-from encrydecry import hybrid
 from encrydecry.hybrid import HybridError, open_file, seal_file
 from encrydecry.kem import generate_keypair
 
@@ -20,13 +19,13 @@ def _seal(shared: str = "reviewer-phrase"):
 
 
 def _repack(blob: bytes, **changes) -> bytes:
-    assert blob[:4] == b"EDHY" and blob[4] == 1
+    assert blob[:4] == b"EDHY" and blob[4] == 2
     header_len = int.from_bytes(blob[5:9], "big")
     header = json.loads(blob[9 : 9 + header_len])
     header.update(changes)
     raw = json.dumps(header, separators=(",", ":")).encode("utf-8")
     ciphertext = blob[9 + header_len :]
-    return b"EDHY" + bytes([1]) + len(raw).to_bytes(4, "big") + raw + ciphertext
+    return b"EDHY" + bytes([2]) + len(raw).to_bytes(4, "big") + raw + ciphertext
 
 
 def test_right_keys_open_and_two_seals_differ():
@@ -55,7 +54,7 @@ def test_wrong_shared_key_and_wrong_private_key_do_not_open():
         open_file(blob, other_private, "reviewer-phrase")
 
 
-def test_a_flipped_byte_a_new_name_and_a_new_prime_do_not_open():
+def test_a_flipped_byte_a_new_name_and_a_version_1_file_do_not_open():
     _public, private, shared, _plain, blob = _seal()
     flipped = bytearray(blob)
     flipped[-1] ^= 0x01
@@ -63,8 +62,9 @@ def test_a_flipped_byte_a_new_name_and_a_new_prime_do_not_open():
         open_file(bytes(flipped), private, shared)
     with pytest.raises(HybridError, match="do not open"):
         open_file(_repack(blob, name="other.png"), private, shared)
-    with pytest.raises(HybridError, match="do not open"):
-        open_file(_repack(blob, prime=19), private, shared)
+    version_one = bytes([blob[0], blob[1], blob[2], blob[3], 1]) + blob[5:]
+    with pytest.raises(HybridError, match="version 1"):
+        open_file(version_one, private, shared)
 
 
 def test_a_truncated_file_and_a_missing_shared_key_are_refused():
@@ -77,15 +77,7 @@ def test_a_truncated_file_and_a_missing_shared_key_are_refused():
         seal_file(b"x", "sample.png", public, "  ")
 
 
-def test_a_header_prime_wider_than_16_bits_is_refused_before_any_primality_test(monkeypatch):
-    public, private, shared, _plain, blob = _seal()
-
-    def boom(_n):
-        raise AssertionError("is_prime ran on an oversized header prime")
-
-    monkeypatch.setattr(hybrid, "is_prime", boom)
-    for wide in (65537, 2**31 - 1, 2**4000 + 1, -(2**20)):
-        with pytest.raises(HybridError, match="greater than 2|at most 16 bits"):
-            open_file(_repack(blob, prime=wide), private, shared)
-    with pytest.raises(HybridError, match="at most 16 bits"):
-        seal_file(b"x", "sample.png", public, shared, prime=65537)
+def test_a_version_1_header_is_refused():
+    _public, private, shared, _plain, blob = _seal()
+    with pytest.raises(HybridError, match="version 1"):
+        open_file(bytes([blob[0], blob[1], blob[2], blob[3], 1]) + blob[5:], private, shared)

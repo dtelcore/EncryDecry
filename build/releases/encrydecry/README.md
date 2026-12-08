@@ -2,7 +2,7 @@
 
 Standalone file seal. A file is encrypted with the public key and the shared key, and opened with the private key and that same shared key. Containers are the `.ed` files written by the lab System page.
 
-The message is AES-256-GCM. The session key is HKDF-SHA256 over ML-KEM-768, X25519, the shared key, and a 32-byte seed. The curve, braid, graph, and fold only mix that seed. The shared key is not stored in the keypair or in the sealed file. The original file name, the public key, and the file size are visible in a sealed file.
+The message is AES-256-GCM. The session key is HKDF-SHA256 over ML-KEM-768, X25519, the shared key, and a 32-byte seed. The seed is wrapped directly. There is no mixer. The shared key is not stored in the keypair or in the sealed file. The original file name, the public key, and the file size are visible in a sealed file. Version 1 files do not open.
 
 ## Run
 

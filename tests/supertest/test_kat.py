@@ -2,8 +2,7 @@
 
 The ML-KEM ciphertext and shared secret are a recorded encapsulation, because
 pqcrypto's encapsulate does not take coins. Every other coin is an input.
-Decapsulation of the recorded ciphertext must return the recorded shared secret,
-and sealing with those coins must reproduce the bundle and the container.
+The seed is wrapped directly. There is no mixer.
 """
 
 import hashlib
@@ -21,7 +20,7 @@ import encrydecry.kem as kem
 from encrydecry.hybrid import open_bundle, open_file, seal_file, seal_message
 from encrydecry.kem import parse_shared_key, ratchet_shared_key
 
-_VECTOR = Path(__file__).parent / "kat" / "hybrid-aead-v2.json"
+_VECTOR = Path(__file__).parent / "kat" / "hybrid-aead-v3.json"
 
 
 def _load():
@@ -33,19 +32,12 @@ def _hkdf(ikm: bytes, salt: bytes, info: bytes) -> bytes:
 
 
 def _transcript(vec: dict, wrapped: bytes, nonce: bytes, extra: bytes) -> bytes:
-    curve = vec["curve"]
-    prime = curve["prime"]
-    curve_bytes = (
-        f"{prime},{curve['a'] % prime},{curve['b'] % prime},"
-        f"{curve['c'] % prime},{curve['d'] % prime},{curve['x1']},{curve['x2']},{curve['k']}"
-    ).encode("ascii")
     parts = [
         vec["public_key"].encode("utf-8"),
         bytes.fromhex(vec["salt_hex"]),
         bytes.fromhex(vec["mlkem_ct_hex"]),
         bytes.fromhex(vec["eph_pk_hex"]),
         wrapped,
-        curve_bytes,
         nonce,
     ]
     if extra:
@@ -57,26 +49,9 @@ def _transcript(vec: dict, wrapped: bytes, nonce: bytes, extra: bytes) -> bytes:
     return digest.digest()
 
 
-def _session(vec: dict, mixed: bytes, transcript: bytes, info: bytes) -> bytes:
-    ikm = b"".join(
-        bytes.fromhex(vec[name])
-        for name in ("ss_pq_hex", "ss_ecdh_hex")
-    ) + mixed + bytes.fromhex(vec["seed_hex"]) + bytes.fromhex(vec["psk_hex"])
+def _session(vec: dict, transcript: bytes, info: bytes) -> bytes:
+    ikm = b"".join(bytes.fromhex(vec[name]) for name in ("ss_pq_hex", "ss_ecdh_hex", "seed_hex", "psk_hex"))
     return _hkdf(ikm, bytes.fromhex(vec["salt_hex"]), info + transcript)
-
-
-def _mixed(vec: dict) -> bytes:
-    numbers = vec["curve"]
-    curve = hybrid._curve(numbers["prime"], numbers["a"], numbers["b"], numbers["c"], numbers["d"], numbers["k"])
-    return hybrid.mix_seed(
-        bytes.fromhex(vec["seed_hex"]),
-        bytes.fromhex(vec["psk_hex"]),
-        bytes.fromhex(vec["salt_hex"]),
-        curve,
-        vec["curve"]["x1"],
-        vec["curve"]["x2"],
-        vec["curve"]["k"],
-    ).mixed
 
 
 def _install(monkeypatch, vec: dict) -> None:
@@ -98,6 +73,7 @@ def _install(monkeypatch, vec: dict) -> None:
     ss_pq = bytes.fromhex(vec["ss_pq_hex"])
     eph_sk = bytes.fromhex(vec["eph_sk_hex"])
     monkeypatch.setattr(hybrid.os, "urandom", urandom)
+    monkeypatch.setattr(kem.os, "urandom", urandom)
     monkeypatch.setattr(kem, "encaps", lambda _pk: (mlkem_ct, ss_pq))
     monkeypatch.setattr(
         kem.X25519PrivateKey,
@@ -114,22 +90,21 @@ def test_recorded_encapsulation_decapsulates():
 
 def test_wrap_transcript_and_session_key_match_the_vector():
     vec = _load()
-    mixed = _mixed(vec)
-    assert mixed.hex() == vec["mixed_hex"]
     salt = bytes.fromhex(vec["salt_hex"])
+    seed = bytes.fromhex(vec["seed_hex"])
     wrap_key = _hkdf(
         bytes.fromhex(vec["ss_pq_hex"]) + bytes.fromhex(vec["ss_ecdh_hex"]),
         salt,
         b"encrydecry-seed-wrap-v1",
     )
     wrap_nonce = bytes.fromhex(vec["wrap_nonce_hex"])
-    wrapped = wrap_nonce + AESGCM(wrap_key).encrypt(wrap_nonce, mixed, salt)
+    wrapped = wrap_nonce + AESGCM(wrap_key).encrypt(wrap_nonce, seed, salt)
     assert wrapped.hex() == vec["wrapped_hex"]
 
     nonce = bytes.fromhex(vec["message_nonce_hex"])
     message = _transcript(vec, wrapped, nonce, b"")
     assert message.hex() == vec["message"]["transcript_hex"]
-    assert _session(vec, mixed, message, b"encrydecry-hybrid-aead-v2|").hex() == vec["message"]["session_key_hex"]
+    assert _session(vec, message, b"encrydecry-hybrid-aead-v3|").hex() == vec["message"]["session_key_hex"]
     body = AESGCM(bytes.fromhex(vec["message"]["session_key_hex"])).encrypt(
         nonce, vec["message"]["plaintext"].encode("utf-8"), message
     )
@@ -139,22 +114,15 @@ def test_wrap_transcript_and_session_key_match_the_vector():
     extra = bytes.fromhex(vec["file"]["extra_hex"])
     file_transcript = _transcript(vec, wrapped, nonce, extra)
     assert file_transcript.hex() == vec["file"]["transcript_hex"]
-    assert _session(vec, mixed, file_transcript, b"encrydecry-file-aead-v1|").hex() == vec["file"]["session_key_hex"]
+    assert _session(vec, file_transcript, b"encrydecry-file-aead-v2|").hex() == vec["file"]["session_key_hex"]
 
 
 def test_fixed_coins_reproduce_the_message_bundle(monkeypatch):
     vec = _load()
     _install(monkeypatch, vec)
-    curve = vec["curve"]
-    sealed = seal_message(vec["message"]["plaintext"], vec["public_key"], vec["shared_key"], **curve)
+    sealed = seal_message(vec["message"]["plaintext"], vec["public_key"], vec["shared_key"])
     assert sealed.bundle_json == vec["message"]["bundle_json"]
-    opened = open_bundle(
-        vec["message"]["bundle_json"],
-        vec["public_key"],
-        vec["private_key"],
-        vec["shared_key"],
-        **curve,
-    )
+    opened = open_bundle(vec["message"]["bundle_json"], vec["public_key"], vec["private_key"], vec["shared_key"])
     assert opened.recovered_text == vec["message"]["plaintext"]
 
 
@@ -162,10 +130,10 @@ def test_fixed_coins_reproduce_the_file_container(monkeypatch):
     vec = _load()
     _install(monkeypatch, vec)
     plain = bytes.fromhex(vec["file"]["plaintext_hex"])
-    blob = seal_file(plain, vec["file"]["name"], vec["public_key"], vec["shared_key"], **vec["curve"])
+    blob = seal_file(plain, vec["file"]["name"], vec["public_key"], vec["shared_key"])
     assert blob.hex() == vec["file"]["container_hex"]
     assert blob[:4] == b"EDHY"
-    assert blob[4] == 1
+    assert blob[4] == 2
     header_len = int.from_bytes(blob[5:9], "big")
     assert len(blob) == 9 + header_len + len(plain)
     assert blob[9 + header_len :] != plain

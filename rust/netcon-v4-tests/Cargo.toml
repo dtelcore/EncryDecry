@@ -1,0 +1,12 @@
+[package]
+name = "netcon-v4-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+netcon-v4 = { path = "../netcon-v4" }

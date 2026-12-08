@@ -1,0 +1,3 @@
+# Classic McEliece 6688128 (PQClean) keeps large tables on the stack.
+[env]
+RUST_MIN_STACK = "134217728"

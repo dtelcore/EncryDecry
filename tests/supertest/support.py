@@ -3,22 +3,16 @@
 import json
 
 import encrydecry.hybrid as hybrid
-from encrydecry.hybrid import EXAMPLE, open_bundle, open_file, seal_file, seal_message
+from encrydecry.hybrid import open_bundle, open_file, seal_file, seal_message
 from encrydecry.kem import Encapsulation
-
-_CURVE = ("prime", "a", "b", "c", "d", "x1", "x2", "k")
-
-
-def curve_args() -> dict:
-    return {name: EXAMPLE[name] for name in _CURVE}
 
 
 def seal_text(message: str, public: str, shared: str):
-    return seal_message(message, public, shared, **curve_args())
+    return seal_message(message, public, shared)
 
 
 def open_text(bundle: str, public: str, private: str, shared: str):
-    return open_bundle(bundle, public, private, shared, **curve_args())
+    return open_bundle(bundle, public, private, shared)
 
 
 def round_trip_text(message: str, public: str, private: str, shared: str) -> str:
@@ -27,7 +21,7 @@ def round_trip_text(message: str, public: str, private: str, shared: str) -> str
 
 
 def round_trip_file(plain: bytes, public: str, private: str, shared: str, name: str = "payload.bin") -> bytes:
-    blob = seal_file(plain, name, public, shared, **curve_args())
+    blob = seal_file(plain, name, public, shared)
     opened, opened_name = open_file(blob, private, shared)
     assert opened_name == name
     return opened
@@ -72,7 +66,7 @@ def field_bytes(bundle_json: str, name: str) -> bytes:
 def install_fixed_kem(monkeypatch) -> None:
     """Hold the KEM output constant so a test can vary one input at a time."""
 
-    def fixed(public_key: str, mixed_seed: bytes, salt: bytes) -> Encapsulation:
+    def fixed(public_key: str, seed: bytes, salt: bytes) -> Encapsulation:
         return Encapsulation(
             ss_pq=b"\x11" * 32,
             ss_ecdh=b"\x22" * 32,

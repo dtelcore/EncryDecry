@@ -1,0 +1,31 @@
+[package]
+name = "netcon-v4"
+version = "0.1.0"
+edition = "2021"
+description = "Netcon version 4 protocol core. Python protocol.py remains the reference."
+license = "MIT"
+publish = false
+
+[dependencies]
+# ML-KEM-1024 and ML-DSA-87: libcrux 0.0.12, serialized FIPS 203/204 keys.
+# A PQClean secret from the Python reference is passed in as those bytes.
+# If decapsulation or ML-DSA verification disagrees with vectors/netcon-v4.json,
+# replace that call with the pqcrypto crate that matches pqcrypto==1.0.0.
+# X25519: x25519-dalek. libcrux does not publish a standalone X25519 with this
+# 32-byte layout. Dalek is the constant-time implementation.
+libcrux-ml-kem = "0.0.12"
+libcrux-ml-dsa = "0.0.12"
+# Classic McEliece 6688128 and HQC-256: backbone-mceliece and backbone-hqc 0.2.0.
+# Those are the crates inside Python pqcrypto==1.0.0. The rustpq PQClean
+# crates publish a different HQC-256 (public key 7245 bytes, not 7237).
+backbone-mceliece = "=0.2.0"
+backbone-hqc = "=0.2.0"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+ed25519-dalek = "2"
+chacha20poly1305 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+subtle = "2"
+zeroize = { version = "1", features = ["derive"] }
+base64 = "0.22"
+getrandom = "0.2"

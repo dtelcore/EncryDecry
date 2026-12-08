@@ -70,9 +70,9 @@ def ratchet_shared_key(shared_key: str) -> str:
     return nxt.hex()
 
 
-def encapsulate_seed(public_key: str, mixed_seed: bytes, salt: bytes) -> Encapsulation:
-    if len(mixed_seed) != 32:
-        raise HybridError("The mixed seed must be 32 bytes.")
+def encapsulate_seed(public_key: str, seed: bytes, salt: bytes) -> Encapsulation:
+    if len(seed) != 32:
+        raise HybridError("The seed must be 32 bytes.")
     if len(salt) != 32:
         raise HybridError("The salt must be 32 bytes.")
     mlkem_pk, x_pk = _parse_public(public_key)
@@ -82,7 +82,7 @@ def encapsulate_seed(public_key: str, mixed_seed: bytes, salt: bytes) -> Encapsu
     eph = X25519PrivateKey.generate()
     ss_ecdh = eph.exchange(X25519PublicKey.from_public_bytes(x_pk))
     eph_public = _public_bytes(eph.public_key())
-    wrapped = _seal_seed(ss_pq + ss_ecdh, salt, mixed_seed)
+    wrapped = _seal_seed(ss_pq + ss_ecdh, salt, seed)
     return Encapsulation(
         ss_pq=ss_pq,
         ss_ecdh=ss_ecdh,
@@ -100,7 +100,7 @@ def decapsulate_seed(
     wrapped_seed: bytes,
     salt: bytes,
 ) -> tuple[bytes, bytes, bytes]:
-    """Return ``(ss_pq, ss_ecdh, mixed_seed)``."""
+    """Return ``(ss_pq, ss_ecdh, seed)``."""
     mlkem_sk, x_sk = _parse_private(private_key)
     if len(eph_public) != _X_LEN or len(salt) != 32:
         raise HybridError("These keys do not open this ciphertext.")
@@ -109,10 +109,10 @@ def decapsulate_seed(
         ss_ecdh = X25519PrivateKey.from_private_bytes(x_sk).exchange(
             X25519PublicKey.from_public_bytes(eph_public)
         )
-        mixed = _open_seed(ss_pq + ss_ecdh, salt, wrapped_seed)
+        seed = _open_seed(ss_pq + ss_ecdh, salt, wrapped_seed)
     except (InvalidTag, ValueError, TypeError) as exc:
         raise HybridError("These keys do not open this ciphertext.") from exc
-    return ss_pq, ss_ecdh, mixed
+    return ss_pq, ss_ecdh, seed
 
 
 def ciphertext_preview(ciphertext: bytes) -> tuple[int, ...]:
@@ -129,10 +129,10 @@ def parse_shared_key(shared_key: str) -> bytes:
     return hashlib.sha256(text.encode("utf-8")).digest()
 
 
-def _seal_seed(ikm: bytes, salt: bytes, mixed_seed: bytes) -> bytes:
+def _seal_seed(ikm: bytes, salt: bytes, seed: bytes) -> bytes:
     key = _hkdf(ikm, salt, _WRAP_INFO)
     nonce = os.urandom(12)
-    return nonce + AESGCM(key).encrypt(nonce, mixed_seed, salt)
+    return nonce + AESGCM(key).encrypt(nonce, seed, salt)
 
 
 def _open_seed(ikm: bytes, salt: bytes, wrapped: bytes) -> bytes:

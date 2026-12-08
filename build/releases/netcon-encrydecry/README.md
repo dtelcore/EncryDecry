@@ -1,6 +1,6 @@
 # Netcon EncryDecry
 
-Encrypted connection between two programs you run. This is wire version 4, specified in [`docs/netcon-v4.md`](../../../docs/netcon-v4.md). `protocol.py` is the reference implementation of that specification. `netcon.py` is the command-line program built on it. Versions 1 to 3 cannot talk to version 4.
+Encrypted connection between two programs you run. This is wire version 4, specified in [`docs/netcon-v4.md`](../../../docs/netcon-v4.md). `protocol.py` is the reference implementation of that specification. The Rust crate in [`rust/netcon-v4`](../../../rust/netcon-v4) is the constant-time-oriented core and is checked against the same vectors. Python remains the reference. `netcon.py` is the command-line program built on the Python reference. Versions 1 to 3 cannot talk to version 4.
 
 ## Suite
 

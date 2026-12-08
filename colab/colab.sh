@@ -97,4 +97,5 @@ echo "Machine RAM ${ram_mb} MB: heap cap ${heap_mb} MB, kill limit ${limit_mb} M
 cd "$WORK"
 HEAP="${heap_mb}m" MEM_LIMIT_MB="$limit_mb" nohup bash formal/run-proofs.sh > formal/out/nohup.txt 2>&1 &
 sleep 2
-echo "Started. Keep this tab open. Progress: cat $WORK/formal/out/summary.txt"
+echo "Started. Keep this tab open. Live progress (Ctrl+C stops watching, not the proofs):"
+echo "  tail -f $WORK/formal/out/progress.txt"

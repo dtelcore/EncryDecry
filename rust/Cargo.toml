@@ -1,0 +1,3 @@
+[workspace]
+resolver = "2"
+members = ["netcon-v4", "netcon-v4-tests", "encrydecry-hybrid", "netcon", "encrydecry-web"]

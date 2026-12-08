@@ -2,7 +2,8 @@
 {% block title %}Hybrid experiment{% endblock %}
 {% block body %}
   <h1>Hybrid experiment</h1>
-  <p class="banner">The message is sealed with AES-256-GCM. The session key is HKDF-SHA256 over ML-KEM-768, X25519, the shared key, and a 32-byte seed. The curve walk, 4-strand braid, 6-node graph, and Calabi-Yau fold only mix that seed. SIKE is not used. The KEM and AES run in compiled code. This page is a local lab.</p>
+  <p class="banner">The message is sealed with AES-256-GCM. The session key is HKDF-SHA256 over ML-KEM-768, X25519, the shared key, and a 32-byte seed. The seed is wrapped directly. SIKE is not used. The KEM and AES run in compiled code. This page is a local lab.</p>
+  {% if result %}<p class="{% if result_ok %}ok{% else %}bad{% endif %}">{{ result }}</p>{% endif %}
 
   <form method="post" action="{{ url_for('hybrid') }}">
     <section>
@@ -40,156 +41,16 @@
       <p class="hint">The message never enters the lattice. AES-256-GCM carries it, at any length.</p>
     </section>
 
+    {% if report %}
     <section>
-      <h2>Seed mixer</h2>
-      <p class="hint">The walk uses y² = x⁵ + a x³ + b x² + c x + d. k is the bounce count for the curve, the braid, and the graph. The same values are required to open a bundle.</p>
-      <div class="fields">
-        <label>Field prime <input name="prime" value="{{ prime }}" inputmode="numeric" autocomplete="off"></label>
-        <label>a <input name="a" value="{{ a }}" inputmode="numeric" autocomplete="off"></label>
-        <label>b <input name="b" value="{{ b }}" inputmode="numeric" autocomplete="off"></label>
-        <label>c <input name="c" value="{{ c }}" inputmode="numeric" autocomplete="off"></label>
-        <label>d <input name="d" value="{{ d }}" inputmode="numeric" autocomplete="off"></label>
-        <label>Start x1 <input name="x1" value="{{ x1 }}" inputmode="numeric" autocomplete="off"></label>
-        <label>Start x2 <input name="x2" value="{{ x2 }}" inputmode="numeric" autocomplete="off"></label>
-        <label>Bounces k <input name="k" value="{{ k }}" inputmode="numeric" autocomplete="off"></label>
-      </div>
+      <h2>Result</h2>
+      <p>Session {{ report.session_fp }}. Nonce {{ report.nonce_hex }}.</p>
+      {% if report.opened %}
+        <p class="{% if report.matched %}ok{% else %}bad{% endif %}">{{ report.note }}</p>
+      {% else %}
+        <p class="hint">Open this bundle with the private key and the shared key.</p>
+      {% endif %}
     </section>
-
-    <p class="result {% if result_ok is sameas true %}ok{% elif result_ok is sameas false %}bad{% endif %}">{{ result }}</p>
-    {% if elapsed_ms is not none %}
-      <p class="hint meter">Last operation {{ "%.2f"|format(elapsed_ms) }} ms.</p>
-    {% endif %}
-
-    {% if report and report.readable %}
-      <div class="process">
-        <section>
-          <h2>Encryption</h2>
-          <ol class="timeline">
-            <li>
-              <h3>Seed, salt, and shared key</h3>
-              {% if report.tiles %}
-                <div class="tiles">{% for ch in report.tiles %}<span>{{ ch }}</span>{% endfor %}</div>
-                {% if report.tile_more %}<p class="hint">{{ report.tile_more }} more characters.</p>{% endif %}
-              {% else %}
-                <p class="hint">Empty message. AES-256-GCM still seals it.</p>
-              {% endif %}
-              <p>Seed {{ report.seed_fp }} · salt {{ report.salt_fp }} · shared key {{ report.psk_fp }}</p>
-            </li>
-            <li>
-              <h3>Curve walk</h3>
-              <p>Start {{ report.start }}. Final pair {{ report.final_pair }}.</p>
-              {% if report.steps_hidden %}
-                <p class="hint">{{ report.steps_hidden }} intermediate bounces are hidden.</p>
-              {% endif %}
-              <ol>
-                {% for step in report.steps %}
-                  <li><code>{{ step }}</code></li>
-                {% endfor %}
-              </ol>
-            </li>
-            <li>
-              <h3>Braid group</h3>
-              <p class="hint">Four strands. A positive crossing swaps two bytes and adds one. A negative crossing swaps them and subtracts one.</p>
-              <div class="figure">{{ report.braid_svg | safe }}</div>
-              {% if report.braid_hidden %}
-                <p class="hint">{{ report.braid_hidden }} further crossings are not drawn. They still run.</p>
-              {% endif %}
-              <p>First block <code>{{ report.block_before }}</code> becomes <code>{{ report.block_after }}</code>.</p>
-            </li>
-            <li>
-              <h3>Supersingular isogeny</h3>
-              <p class="hint">Six nodes. The landing node shifts every seed byte. This is not SIKE.</p>
-              <div class="figure">{{ report.iso_svg | safe }}</div>
-              {% if report.iso_hidden %}
-                <p class="hint">{{ report.iso_hidden }} middle nodes are hidden. The last mark is the landing node.</p>
-              {% endif %}
-              <p>Landing shift {{ report.iso_shift }}.</p>
-            </li>
-            <li>
-              <h3>Calabi-Yau fold</h3>
-              <p class="hint">Three bytes go in and three come out, modulo 256: (x, y, z) becomes (y, z, x + yz + 1).</p>
-              <div class="figure">{{ report.fold_svg | safe }}</div>
-              <p><code>{{ report.fold_before }}</code> folds to <code>{{ report.fold_after }}</code>.</p>
-            </li>
-            <li>
-              <h3>ML-KEM-768 and X25519</h3>
-              <p class="hint">Compiled ML-KEM-768 encapsulates one secret. A fresh X25519 key encapsulates another. Together they wrap the mixed seed. The bars are 24 samples of the ML-KEM ciphertext.</p>
-              <div class="bars" aria-hidden="true">
-                {% for bar in report.encrypt_bars %}
-                  <span class="bar{% if bar.down %} down{% endif %}" style="height: {{ bar.height }}%"></span>
-                {% endfor %}
-              </div>
-            </li>
-            <li>
-              <h3>HKDF and AES-256-GCM</h3>
-              <p>Session {{ report.session_fp }} · nonce {{ report.nonce_hex }}</p>
-              <p>Tag {{ report.tag_hex }}</p>
-              <p class="hint">{{ "%.2f"|format(report.elapsed_ms) }} ms for this direction.</p>
-            </li>
-          </ol>
-        </section>
-
-        <section>
-          <h2>Decryption</h2>
-          <ol class="timeline">
-            <li>
-              <h3>Decapsulate and unwrap</h3>
-              <p class="hint">ML-KEM-768 decapsulation is the Fujisaki-Okamoto check inside the compiled library. The bars are the mixed seed bytes.</p>
-              <div class="bars" aria-hidden="true">
-                {% for bar in report.decrypt_bars %}
-                  <span class="bar{% if bar.down %} down{% endif %}" style="height: {{ bar.height }}%"></span>
-                {% endfor %}
-              </div>
-            </li>
-            <li>
-              <h3>Unfold the pocket</h3>
-              <p class="hint">(a, b, c) comes back to (c − ab − 1, a, b), modulo 256.</p>
-              <div class="figure">{{ report.fold_svg | safe }}</div>
-              <p><code>{{ report.fold_after }}</code> unfolds to <code>{{ report.fold_before }}</code>.</p>
-            </li>
-            <li>
-              <h3>Walk the graph backward</h3>
-              <div class="figure">{{ report.iso_back_svg | safe }}</div>
-              <p>Shift removed: {{ report.iso_shift }}.</p>
-            </li>
-            <li>
-              <h3>Unbraid</h3>
-              <div class="figure">{{ report.unbraid_svg | safe }}</div>
-              <p><code>{{ report.block_after }}</code> returns to <code>{{ report.block_before }}</code>.</p>
-            </li>
-            <li>
-              <h3>Curve walk back</h3>
-              {% if report.back_hidden %}
-                <p class="hint">{{ report.back_hidden }} intermediate bounces are hidden.</p>
-              {% endif %}
-              <ol>
-                {% for step in report.back_steps %}
-                  <li><code>{{ step }}</code></li>
-                {% endfor %}
-              </ol>
-              <p>Recovered pair {{ report.recovered_pair }}.</p>
-            </li>
-            <li>
-              <h3>HKDF session key</h3>
-              <p>Session {{ report.session_fp }}</p>
-            </li>
-            <li>
-              <h3>AES-256-GCM</h3>
-              {% if report.opened %}
-                {% if report.recovered_tiles %}
-                  <div class="tiles">{% for ch in report.recovered_tiles %}<span>{{ ch }}</span>{% endfor %}</div>
-                  {% if report.recovered_more %}<p class="hint">{{ report.recovered_more }} more characters.</p>{% endif %}
-                {% else %}
-                  <p class="hint">The opened message is empty.</p>
-                {% endif %}
-                <p class="{% if report.matched %}ok{% else %}bad{% endif %}">{{ report.note }}</p>
-              {% else %}
-                <p class="hint">The tag is checked when this bundle is opened with the private key and the shared key.</p>
-              {% endif %}
-            </li>
-          </ol>
-        </section>
-      </div>
     {% endif %}
 
     <section>

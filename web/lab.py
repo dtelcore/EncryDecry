@@ -58,14 +58,6 @@ def blank_hybrid() -> dict:
         "private_key": "",
         "shared_key": "",
         "auto_ratchet": False,
-        "prime": "",
-        "a": "",
-        "b": "",
-        "c": "",
-        "d": "",
-        "x1": "",
-        "x2": "",
-        "k": "",
         "message": "",
         "cipher": "",
         "result": "Generate keys, or load the example, then run a round-trip.",
@@ -214,12 +206,11 @@ def handle_hybrid(form: dict, state: dict) -> dict:
 
     try:
         if action == "decrypt":
-            report = open_bundle(state["cipher"], **values)
+            report = open_bundle(state["cipher"], values["public_key"], values["private_key"], values["shared_key"])
         elif action == "roundtrip":
-            report = run_experiment(message=state["message"], **values)
+            report = run_experiment(values["public_key"], values["private_key"], values["shared_key"], state["message"])
         elif action == "encrypt":
-            sealing = {key: value for key, value in values.items() if key != "private_key"}
-            report = seal_message(state["message"], **sealing)
+            report = seal_message(state["message"], values["public_key"], values["shared_key"])
         else:
             state["result"] = "Choose Encrypt, Decrypt, or Round-trip."
             state["result_ok"] = None
@@ -423,18 +414,11 @@ def _finish_rsa(state: dict, action: str, sentence: str, ok: bool, detail: str) 
 
 
 def _hybrid_values(state: dict) -> dict:
-    names = ("prime", "a", "b", "c", "d", "x1", "x2", "k")
-    values = {
+    return {
         "public_key": state.get("public_key", ""),
         "private_key": state.get("private_key", ""),
         "shared_key": state.get("shared_key", ""),
     }
-    for name in names:
-        value, error = _parse_int(state[name], name)
-        if error or value is None:
-            raise HybridError(error or f"{name} is required")
-        values[name] = value
-    return values
 
 
 def _read_form(state: dict, form: dict) -> None:
@@ -442,14 +426,6 @@ def _read_form(state: dict, form: dict) -> None:
         "public_key",
         "private_key",
         "shared_key",
-        "prime",
-        "a",
-        "b",
-        "c",
-        "d",
-        "x1",
-        "x2",
-        "k",
         "message",
         "cipher",
     ):
@@ -474,11 +450,6 @@ def _ratchet(state: dict) -> dict:
 
 def _report_view(report) -> dict:
     return {
-        "start": f"{report.start[0]}, {report.start[1]}",
-        "steps": [f"{left}, {right}" for left, right in report.steps],
-        "steps_hidden": report.steps_hidden,
-        "final_pair": f"{report.final_pair[0]}, {report.final_pair[1]}",
-        "recovered_pair": f"{report.recovered_pair[0]}, {report.recovered_pair[1]}",
         "matched": report.matched,
         "note": report.note,
         "message": report.message,
@@ -492,19 +463,7 @@ def _report_view(report) -> dict:
         "session_fp": report.session_fp,
         "nonce_hex": report.nonce_hex,
         "tag_hex": report.tag_hex,
-        "braid_shown": list(report.braid_shown),
-        "braid_hidden": report.braid_hidden,
-        "block_before": " ".join(str(value) for value in report.block_before),
-        "block_after": " ".join(str(value) for value in report.block_after),
-        "iso_shown": list(report.iso_shown),
-        "iso_hidden": report.iso_hidden,
-        "iso_shift": report.iso_shift,
-        "fold_before": " ".join(str(value) for value in report.fold_before),
-        "fold_after": " ".join(str(value) for value in report.fold_after),
-        "back_steps": [f"{left}, {right}" for left, right in report.back_steps],
-        "back_hidden": report.back_hidden,
         "kem_preview": list(report.kem_preview),
-        "mixed_preview": list(report.mixed_preview),
     }
 
 

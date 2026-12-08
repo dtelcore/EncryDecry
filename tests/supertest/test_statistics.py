@@ -4,17 +4,16 @@ Message bytes are sealed with AES-256-GCM, which is a stream cipher plus a tag.
 With the nonce held constant, flipping one plaintext bit flips one ciphertext
 bit and changes the tag. Flipping one shared-key bit changes about half of the
 ciphertext bits. Fresh nonces make a second seal unpredictable from the first.
-The curve, braid, and fold mix a seed; they are not the message cipher.
+The seed is wrapped directly. It is not mixed.
 """
 
 import json
 
 import pytest
 
-from encrydecry.hybrid import Curve, HybridError, mix_seed, open_file, seal_file
+from encrydecry.hybrid import HybridError, open_file, seal_file
 from tests.supertest.support import (
     chi_square,
-    curve_args,
     field_bytes,
     flip_bit,
     hamming,
@@ -24,11 +23,9 @@ from tests.supertest.support import (
     unb64,
 )
 
-_CURVE = Curve(17, 1, 0, 1, 1)
-
 
 def _sealed_body(plain: bytes, public: str, shared: str) -> tuple[bytes, bytes]:
-    blob = seal_file(plain, "stats.bin", public, shared, **curve_args())
+    blob = seal_file(plain, "stats.bin", public, shared)
     header_len = int.from_bytes(blob[5:9], "big")
     header = json.loads(blob[9 : 9 + header_len])
     return blob[9 + header_len :], unb64(header["tag"])
@@ -109,24 +106,21 @@ def test_known_pair_does_not_open_another_message(hybrid_keys):
         open_file(bytes(forged), private, shared)
 
 
-def test_shared_key_bit_flips_about_half_the_mixer_output():
-    seed = bytes(range(32))
-    salt = bytes(range(32, 64))
-    psk = bytes(range(64, 96))
-    base = mix_seed(seed, psk, salt, _CURVE, 2, 3, 3).mixed
-    ratios = []
-    for bit in range(0, 256, 8):
-        other = mix_seed(seed, flip_bit(psk, bit), salt, _CURVE, 2, 3, 3).mixed
-        ratios.append(hamming(base, other) / 256)
-        assert 0.30 < ratios[-1] < 0.70
-    assert 0.45 < sum(ratios) / len(ratios) < 0.55
+def test_one_seed_bit_changes_the_session_key():
+    """The seed is inside the session-key input, so one bit of it changes the key."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-
-def test_one_seed_bit_still_changes_the_mixer_output():
-    seed = bytes(range(32))
-    salt = bytes(range(32, 64))
+    salt = bytes(range(32))
+    base_seed = bytes(range(32, 64))
     psk = bytes(range(64, 96))
-    base = mix_seed(seed, psk, salt, _CURVE, 2, 3, 3).mixed
-    for bit in range(256):
-        other = mix_seed(flip_bit(seed, bit), psk, salt, _CURVE, 2, 3, 3).mixed
-        assert hamming(base, other) >= 1
+    transcript = b"t"
+
+    def key(seed: bytes) -> bytes:
+        return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=b"i" + transcript).derive(
+            b"\x11" * 32 + b"\x22" * 32 + seed + psk
+        )
+
+    base = key(base_seed)
+    for bit in (0, 17, 255):
+        assert key(flip_bit(base_seed, bit)) != base

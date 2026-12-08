@@ -1,6 +1,6 @@
 [project]
 name = "encrydecry"
-version = "0.0.4"
+version = "0.0.8"
 description = "Textbook RSA terminal and web lab, plus an experimental hybrid file seal."
 readme = "README.md"
 license = {file = "LICENSE"}

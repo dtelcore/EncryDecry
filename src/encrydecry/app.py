@@ -14,9 +14,7 @@ import os
 import sys
 from pathlib import Path
 
-from encrydecry.hybrid import EXAMPLE, HybridError, generate_keypair, open_file, seal_file
-
-_CURVE = ("prime", "a", "b", "c", "d", "x1", "x2", "k")
+from encrydecry.hybrid import HybridError, generate_keypair, open_file, seal_file
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,7 +54,6 @@ def _parser() -> argparse.ArgumentParser:
     encrypt.add_argument("-o", "--output", type=Path, help="Output path. Defaults to the file name plus .ed.")
     encrypt.add_argument("--public", required=True, type=Path, help="Public key file.")
     _shared_arguments(encrypt)
-    _curve_arguments(encrypt)
     encrypt.add_argument("--force", action="store_true", help="Replace an output file that already exists.")
 
     decrypt = commands.add_parser("decrypt", help="Open a file sealed by encrypt.")
@@ -71,11 +68,6 @@ def _parser() -> argparse.ArgumentParser:
 def _shared_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--shared", help="Shared key text. A 64-character hex string is the raw key.")
     parser.add_argument("--shared-file", type=Path, help="File whose contents are the shared key.")
-
-
-def _curve_arguments(parser: argparse.ArgumentParser) -> None:
-    for name in _CURVE:
-        parser.add_argument(f"--{name}", type=int, default=EXAMPLE[name], help=argparse.SUPPRESS)
 
 
 def _keygen(args: argparse.Namespace) -> int:
@@ -101,7 +93,7 @@ def _encrypt(args: argparse.Namespace) -> int:
     _refuse_overwrite(output, args.force)
     public = _read_text(args.public)
     shared = _shared_key(args)
-    sealed = seal_file(source.read_bytes(), source.name, public, shared, **_curve(args))
+    sealed = seal_file(source.read_bytes(), source.name, public, shared)
     output.write_bytes(sealed)
     print(f"Sealed {source} as {output}.")
     return 0
@@ -120,10 +112,6 @@ def _decrypt(args: argparse.Namespace) -> int:
     output.write_bytes(plain)
     print(f"Opened {source} as {output}.")
     return 0
-
-
-def _curve(args: argparse.Namespace) -> dict[str, int]:
-    return {name: getattr(args, name) for name in _CURVE}
 
 
 def _shared_key(args: argparse.Namespace) -> str:

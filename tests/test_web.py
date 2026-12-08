@@ -19,7 +19,7 @@ def _form(page: str) -> dict:
     for name in ("public_key", "private_key", "message", "cipher"):
         match = re.search(rf'<textarea[^>]*name="{name}"[^>]*>(.*?)</textarea>', page, re.S)
         fields[name] = html.unescape(match.group(1)) if match else ""
-    for name in ("shared_key", "prime", "a", "b", "c", "d", "x1", "x2", "k"):
+    for name in ("shared_key",):
         match = re.search(rf'name="{name}" value="([^"]*)"', page)
         fields[name] = html.unescape(match.group(1)) if match else ""
     return fields
@@ -95,15 +95,11 @@ def test_hybrid_page_round_trips_and_opens():
     assert fields["message"] == EXAMPLE["message"]
     response = client.post("/hybrid", data={"action": "roundtrip", **fields})
     text = response.get_data(as_text=True)
-    assert "Round-trip matched." in text
+    assert "Recovered the text hi." in text
     assert "AES-256-GCM" in text
     assert "ML-KEM" in text
-    assert "Calabi-Yau" in text
-    assert "Braid" in text
     assert "SIKE" in text
-    assert "Encryption" in text
-    assert "Decryption" in text
-    assert "<svg" in text
+    assert "wrapped directly" in text
 
     opened = _form(text)
     opened["message"] = "something else"

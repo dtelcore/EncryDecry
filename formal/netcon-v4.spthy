@@ -3,21 +3,26 @@
  *
  *   tamarin-prover --prove formal/netcon-v4.spthy
  *
- * X25519 is Diffie-Hellman. ML-KEM-1024, Classic McEliece, and HQC-256 are
- * separate abstract KEMs. Ed25519 and ML-DSA-87 are separate signature schemes.
- * HKDF and HMAC are modeled as hashes. The identity box is sent in the clear:
- * that only gives the adversary more, so secrecy and agreement proved here hold
- * for the encrypted box too; identity hiding (G6) is not modeled. "Broken" for a primitive means the
+ * X25519, ML-KEM-1024, Classic McEliece, and HQC-256 are separate abstract
+ * KEMs; X25519 is used as a KEM here (the connector's ephemeral public key is
+ * the ciphertext), so es and ee are modeled as two encapsulations. Ed25519 and ML-DSA-87 are separate signature schemes.
+ * HKDF and HMAC are modeled as hashes; the identity box is symmetric
+ * encryption under kid. Identity hiding (G6) is not modeled. "Broken" for a primitive means the
  * adversary obtains every secret key of that primitive, at any time, including
  * after the session (harvest now, decrypt later).
+ *
+ * Tamarin's derivation check flags the listener matching es, ee, ks, ms, ke,
+ * and he inside ciphertexts under its own keys. That is intended: it is how
+ * decapsulation is modeled.
  */
 
 theory NetconV4
 begin
 
-builtins: diffie-hellman, hashing, symmetric-encryption
+builtins: hashing, symmetric-encryption
 
-functions: pkK/1, kencK/2,
+functions: pkX/1, kencX/2,
+           pkK/1, kencK/2,
            pkM/1, kencM/2,
            pkH/1, kencH/2,
            pkE/1, signE/2, verifyE/3, okE/0,
@@ -43,22 +48,22 @@ restriction OnePSK:
 
 rule Listener_Key:
   [ Fr(~lx), Fr(~lk), Fr(~lm) ]
-  --[ ListenerKey($L) ]->
+  --[ ListenerKey($L), LKeys($L, ~lx, ~lk, ~lm) ]->
   [ !LSec($L, ~lx, ~lk, ~lm),
-    !LPub($L, <'g'^~lx, pkK(~lk), pkM(~lm)>),
+    !LPub($L, <pkX(~lx), pkK(~lk), pkM(~lm)>),
     !KeyX(~lx), !KeyK(~lk), !KeyM(~lm),
-    Out(<'g'^~lx, pkK(~lk), pkM(~lm)>) ]
+    Out(<pkX(~lx), pkK(~lk), pkM(~lm)>) ]
 
 rule Connector_Key:
   [ Fr(~ce), Fr(~cd) ]
-  --[ ConnectorKey($C) ]->
+  --[ ConnectorKey($C), CKeys($C, ~ce, ~cd) ]->
   [ !CSec($C, ~ce, ~cd),
     !CPub($C, <pkE(~ce), pkD(~cd)>),
     !KeyE(~ce), !KeyD(~cd),
     Out(<pkE(~ce), pkD(~cd)>) ]
 
 rule PSK_Setup:
-  [ Fr(~psk) ] --[ PSKSetup($L) ]-> [ !PSK($L, ~psk) ]
+  [ Fr(~psk) ] --[ PSKSetup($L), PSKKey($L, ~psk) ]-> [ !PSK($L, ~psk) ]
 
 rule Authorize:
   [ !LPub(L, lpub), !CPub(C, cpub) ] --[ Authorized(L, C) ]-> [ !Auth(L, C, cpub) ]
@@ -80,6 +85,7 @@ rule Break_D: [ !KeyD(x) ] --[ BrokenD() ]-> [ Out(x) ]
    encapsulation gets its shared secret; the adversary knows the secret of any
    ciphertext it built itself. */
 
+rule Decap_X: [ !EncX(k, pkX(sk)), In(sk) ] --> [ Out(k) ]
 rule Decap_K: [ !EncK(k, pkK(sk)), In(sk) ] --> [ Out(k) ]
 rule Decap_M: [ !EncM(k, pkM(sk)), In(sk) ] --> [ Out(k) ]
 rule Decap_H: [ !EncH(k, pkH(sk)), In(sk) ] --> [ Out(k) ]
@@ -87,47 +93,49 @@ rule Decap_H: [ !EncH(k, pkH(sk)), In(sk) ] --> [ Out(k) ]
 /* M1: challenge, listener fingerprint, and fresh X25519, ML-KEM, and HQC keys. */
 
 rule Listener_Start:
-  let fpL = h(<'netcon-v4 listener', <'g'^~lx, pkK(~lk), pkM(~lm)>>)
-      m1  = <'EDN4', ~chal, fpL, 'g'^~ex, pkK(~ek), pkH(~eh)>
+  let fpL = h(<'netcon-v4 listener', <pkX(~lx), pkK(~lk), pkM(~lm)>>)
+      m1  = <'EDN4', ~chal, fpL, pkX(~ex), pkK(~ek), pkH(~eh)>
   in
   [ !LSec(L, ~lx, ~lk, ~lm), Fr(~chal), Fr(~ex), Fr(~ek), Fr(~eh) ]
-  --[ ListenerStart(L, m1) ]->
+  --[ ListenerStart(L, m1), EphKeys(~ex, ~ek, ~eh) ]->
   [ LWait(L, ~ex, ~ek, ~eh, m1), !KeyX(~ex), !KeyK(~ek), !KeyH(~eh), Out(m1) ]
 
 /* M2: the connector encapsulates to the pinned static key and to M1's ephemeral keys. */
 
 rule Connector_Respond:
-  let LX    = 'g'^~lx
-      fpL   = h(<'netcon-v4 listener', <LX, LK, LM>>)
+  let fpL   = h(<'netcon-v4 listener', <LX, LK, LM>>)
       m1    = <'EDN4', chal, fpL, EX, EK, EH>
       cpub  = <pkE(~ce), pkD(~cd)>
-      m2a   = <'EDN4', 'g'^~ec, kencK(~ks, LK), kencM(~ms, LM), kencK(~ke, EK), kencH(~he, EH)>
+      m2a   = <'EDN4', kencX(~es, LX), kencX(~ee, EX), kencK(~ks, LK), kencM(~ms, LM), kencK(~ke, EK), kencH(~he, EH)>
       gate  = h(<'netcon-v4 gate', psk, m1, m2a>)
       th1   = h(<'netcon-v4 th1', m1, m2a, gate>)
-      prk   = kdf(th1, <LX^~ec, EX^~ec, ~ks, ~ms, ~ke, ~he, psk>)
+      prk   = kdf(th1, <~es, ~ee, ~ks, ~ms, ~ke, ~he, psk>)
+      kid   = h(<'netcon-v4 identity', prk>)
       msg   = <'netcon-v4 connector signature', th1>
-      m2    = <m2a, gate, <cpub, signE(msg, ~ce), signD(msg, ~cd)>>
+      m2    = <m2a, gate, senc(<cpub, signE(msg, ~ce), signD(msg, ~cd)>, kid)>
       th2   = h(<'netcon-v4 th2', m1, m2>)
       kc    = h(<'netcon-v4 c2l', prk, th2>)
       kl    = h(<'netcon-v4 l2c', prk, th2>)
   in
-  [ !CSec(C, ~ce, ~cd), !LPub(L, <'g'^~lx, LK, LM>), !PSK(L, psk), In(m1),
-    Fr(~ec), Fr(~ks), Fr(~ms), Fr(~ke), Fr(~he) ]
-  --[ RunningC(C, L, kc, kl) ]->
-  [ CWait(C, L, kc, kl), !KeyX(~ec), Out(m2),
-    !EncK(~ks, LK), !EncM(~ms, LM), !EncK(~ke, EK), !EncH(~he, EH) ]
+  [ !CSec(C, ~ce, ~cd), !LPub(L, <LX, LK, LM>), !PSK(L, psk), In(m1),
+    Fr(~es), Fr(~ee), Fr(~ks), Fr(~ms), Fr(~ke), Fr(~he) ]
+  --[ RunningC(C, L, kc, kl),
+      EncapX(~es, LX), EncapX(~ee, EX), EncapK(~ks, LK), EncapM(~ms, LM), EncapK(~ke, EK), EncapH(~he, EH) ]->
+  [ CWait(C, L, kc, kl), Out(m2),
+    !EncX(~es, LX), !EncX(~ee, EX), !EncK(~ks, LK), !EncM(~ms, LM), !EncK(~ke, EK), !EncH(~he, EH) ]
 
-/* The listener checks the gate, decapsulates, checks that the connector is
-   authorized, verifies both signatures, and sends M3. Its ephemeral secrets
+/* The listener checks the gate, decapsulates, opens the identity box, checks
+   that the connector is authorized, verifies both signatures, and sends M3. Its ephemeral secrets
    are consumed here and kept nowhere. */
 
 rule Listener_Finish:
-  let m2a   = <'EDN4', EC, kencK(ks, pkK(~lk)), kencM(ms, pkM(~lm)), kencK(ke, pkK(~ek)), kencH(he, pkH(~eh))>
+  let m2a   = <'EDN4', kencX(es, pkX(~lx)), kencX(ee, pkX(~ex)), kencK(ks, pkK(~lk)), kencM(ms, pkM(~lm)), kencK(ke, pkK(~ek)), kencH(he, pkH(~eh))>
       gate  = h(<'netcon-v4 gate', psk, m1, m2a>)
       th1   = h(<'netcon-v4 th1', m1, m2a, gate>)
-      prk   = kdf(th1, <EC^~lx, EC^~ex, ks, ms, ke, he, psk>)
+      prk   = kdf(th1, <es, ee, ks, ms, ke, he, psk>)
+      kid   = h(<'netcon-v4 identity', prk>)
       msg   = <'netcon-v4 connector signature', th1>
-      m2    = <m2a, gate, <<PE, PD>, se, sd>>
+      m2    = <m2a, gate, senc(<<PE, PD>, se, sd>, kid)>
       th2   = h(<'netcon-v4 th2', m1, m2>)
       kc    = h(<'netcon-v4 c2l', prk, th2>)
       kl    = h(<'netcon-v4 l2c', prk, th2>)
@@ -143,6 +151,53 @@ rule Connector_Finish:
   --[ CommitC(C, L, kc, kl), SessionKeyC(C, L, kc, kl) ]->
   [ ]
 
+/* Helper lemmas: where each secret can leak from. Each is small; with [reuse]
+   the larger lemmas below use them instead of re-deriving these facts. */
+
+lemma secret_ex [reuse]:
+  "All ex ek eh #i #j. EphKeys(ex, ek, eh) @ #i & K(ex) @ #j ==> Ex #b. BrokenX() @ #b"
+
+lemma secret_ek [reuse]:
+  "All ex ek eh #i #j. EphKeys(ex, ek, eh) @ #i & K(ek) @ #j ==> Ex #b. BrokenK() @ #b"
+
+lemma secret_eh [reuse]:
+  "All ex ek eh #i #j. EphKeys(ex, ek, eh) @ #i & K(eh) @ #j ==> Ex #b. BrokenH() @ #b"
+
+lemma secret_kem_x [reuse]:
+  "All k pk #i #j. EncapX(k, pk) @ #i & K(k) @ #j ==> Ex sk #r. K(sk) @ #r & pk = pkX(sk)"
+
+lemma secret_lx [reuse]:
+  "All L lx lk lm #i #j. LKeys(L, lx, lk, lm) @ #i & K(lx) @ #j ==>
+     (Ex #r. RevL(L) @ #r) | (Ex #b. BrokenX() @ #b)"
+
+lemma secret_lk [reuse]:
+  "All L lx lk lm #i #j. LKeys(L, lx, lk, lm) @ #i & K(lk) @ #j ==>
+     (Ex #r. RevL(L) @ #r) | (Ex #b. BrokenK() @ #b)"
+
+lemma secret_lm [reuse]:
+  "All L lx lk lm #i #j. LKeys(L, lx, lk, lm) @ #i & K(lm) @ #j ==>
+     (Ex #r. RevL(L) @ #r) | (Ex #b. BrokenM() @ #b)"
+
+lemma secret_ce [reuse]:
+  "All C ce cd #i #j. CKeys(C, ce, cd) @ #i & K(ce) @ #j ==>
+     (Ex #r. RevC(C) @ #r & #r < #j) | (Ex #b. BrokenE() @ #b)"
+
+lemma secret_cd [reuse]:
+  "All C ce cd #i #j. CKeys(C, ce, cd) @ #i & K(cd) @ #j ==>
+     (Ex #r. RevC(C) @ #r & #r < #j) | (Ex #b. BrokenD() @ #b)"
+
+lemma secret_psk [reuse]:
+  "All L psk #i #j. PSKKey(L, psk) @ #i & K(psk) @ #j ==> Ex #r. RevPSK(L) @ #r"
+
+lemma secret_kem_k [reuse]:
+  "All k pk #i #j. EncapK(k, pk) @ #i & K(k) @ #j ==> Ex sk #r. K(sk) @ #r & pk = pkK(sk)"
+
+lemma secret_kem_m [reuse]:
+  "All k pk #i #j. EncapM(k, pk) @ #i & K(k) @ #j ==> Ex sk #r. K(sk) @ #r & pk = pkM(sk)"
+
+lemma secret_kem_h [reuse]:
+  "All k pk #i #j. EncapH(k, pk) @ #i & K(k) @ #j ==> Ex sk #r. K(sk) @ #r & pk = pkH(sk)"
+
 /* Sanity: an honest session completes with no compromise. */
 
 lemma executable:
@@ -152,73 +207,143 @@ lemma executable:
      & not (Ex #r. BrokenX() @ #r) & not (Ex #r. BrokenK() @ #r) & not (Ex #r. BrokenM() @ #r)
      & not (Ex #r. BrokenH() @ #r) & not (Ex #r. BrokenE() @ #r) & not (Ex #r. BrokenD() @ #r)"
 
-/* G1 and G4 at the listener. The adversary learns the keys only with the PSK
-   and either (a) the connector's signing keys taken before the session, or
-   both signature schemes broken, so it was the peer; or (b) every ephemeral
-   input broken and McEliece broken or the listener key revealed at any time. */
+/* G1 and G4 at the listener, in pieces. The keys of a listener session leak
+   only if the PSK is revealed; and, unless the connector's signatures could be
+   forged (its keys taken before the session, or the scheme broken), only if
+   X25519, ML-KEM, and HQC are broken and McEliece is broken or the listener
+   key revealed. The _e and _d variants cover an unforgeable Ed25519 and an
+   unforgeable ML-DSA-87 respectively. */
 
-lemma secrecy_listener [reuse]:
-  "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j ==>
-     (Ex #p. RevPSK(L) @ #p)
-     & ( ( ((Ex #r. RevC(C) @ #r & #r < #i) | (Ex #b. BrokenE() @ #b))
-         & ((Ex #r. RevC(C) @ #r & #r < #i) | (Ex #b. BrokenD() @ #b)) )
-       | ( (Ex #a. BrokenX() @ #a) & (Ex #b. BrokenK() @ #b) & (Ex #c. BrokenH() @ #c)
-         & ((Ex #r. RevL(L) @ #r) | (Ex #d. BrokenM() @ #d)) ) )"
-
-/* G1 and G4 at the connector after M3. Either the listener was impersonated,
-   which needs the PSK and each static input (taken before the session or its
-   primitive broken), or every input of an honest session was broken. */
-
-lemma secrecy_connector [reuse]:
-  "All C L kc kl #i #j. SessionKeyC(C, L, kc, kl) @ #i & K(kc) @ #j ==>
-     (Ex #p. RevPSK(L) @ #p)
-     & ( ( ((Ex #r. RevL(L) @ #r & #r < #i) | (Ex #a. BrokenX() @ #a))
-         & ((Ex #r. RevL(L) @ #r & #r < #i) | (Ex #b. BrokenK() @ #b))
-         & ((Ex #r. RevL(L) @ #r & #r < #i) | (Ex #d. BrokenM() @ #d)) )
-       | ( (Ex #a. BrokenX() @ #a) & (Ex #b. BrokenK() @ #b) & (Ex #c. BrokenH() @ #c)
-         & ((Ex #r. RevL(L) @ #r) | (Ex #d. BrokenM() @ #d)) ) )"
-
-/* Robustness: with an uncompromised connector, keeping any one of the PSK,
-   X25519, ML-KEM, or HQC keeps the listener's keys secret. */
-
-lemma robust_psk:
+lemma sl_psk [reuse]:
   "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j ==> Ex #p. RevPSK(L) @ #p"
 
-lemma robust_x25519:
+lemma sl_x_e [reuse]:
   "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j
-     & not (Ex #r. RevC(C) @ #r) & not (Ex #b. BrokenE() @ #b) ==> Ex #a. BrokenX() @ #a"
+     & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenE() @ #b) ==> Ex #a. BrokenX() @ #a"
 
-lemma robust_mlkem:
+lemma sl_x_d [reuse]:
   "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j
-     & not (Ex #r. RevC(C) @ #r) & not (Ex #b. BrokenE() @ #b) ==> Ex #a. BrokenK() @ #a"
+     & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenD() @ #b) ==> Ex #a. BrokenX() @ #a"
 
-lemma robust_hqc:
+lemma sl_k_e [reuse]:
   "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j
-     & not (Ex #r. RevC(C) @ #r) & not (Ex #b. BrokenE() @ #b) ==> Ex #a. BrokenH() @ #a"
+     & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenE() @ #b) ==> Ex #a. BrokenK() @ #a"
 
-lemma robust_mceliece_connector:
+lemma sl_k_d [reuse]:
+  "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j
+     & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenD() @ #b) ==> Ex #a. BrokenK() @ #a"
+
+lemma sl_h_e [reuse]:
+  "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j
+     & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenE() @ #b) ==> Ex #a. BrokenH() @ #a"
+
+lemma sl_h_d [reuse]:
+  "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j
+     & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenD() @ #b) ==> Ex #a. BrokenH() @ #a"
+
+lemma sl_m_e [reuse]:
+  "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j
+     & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenE() @ #b) & not (Ex #r. RevL(L) @ #r) ==> Ex #a. BrokenM() @ #a"
+
+lemma sl_m_d [reuse]:
+  "All L C kc kl #i #j. SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j
+     & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenD() @ #b) & not (Ex #r. RevL(L) @ #r) ==> Ex #a. BrokenM() @ #a"
+
+/* G1 and G4 at the connector after M3, in pieces. The keys leak only if the
+   PSK is revealed; unless the listener key was taken before the session, only
+   if X25519 and ML-KEM are broken, and HQC too unless McEliece is broken (then
+   the listener could be impersonated); and only if McEliece is broken or the
+   listener key is revealed at some point. */
+
+lemma sc_psk [reuse]:
+  "All C L kc kl #i #j. SessionKeyC(C, L, kc, kl) @ #i & K(kc) @ #j ==> Ex #p. RevPSK(L) @ #p"
+
+lemma sc_x [reuse]:
+  "All C L kc kl #i #j. SessionKeyC(C, L, kc, kl) @ #i & K(kc) @ #j
+     & not (Ex #r. RevL(L) @ #r & #r < #i) ==> Ex #a. BrokenX() @ #a"
+
+lemma sc_k [reuse]:
+  "All C L kc kl #i #j. SessionKeyC(C, L, kc, kl) @ #i & K(kc) @ #j
+     & not (Ex #r. RevL(L) @ #r & #r < #i) ==> Ex #a. BrokenK() @ #a"
+
+lemma sc_h [reuse]:
+  "All C L kc kl #i #j. SessionKeyC(C, L, kc, kl) @ #i & K(kc) @ #j
+     & not (Ex #r. RevL(L) @ #r & #r < #i) & not (Ex #b. BrokenM() @ #b) ==> Ex #a. BrokenH() @ #a"
+
+lemma sc_m [reuse]:
   "All C L kc kl #i #j. SessionKeyC(C, L, kc, kl) @ #i & K(kc) @ #j
      & not (Ex #r. RevL(L) @ #r) ==> Ex #a. BrokenM() @ #a"
 
-/* G2 and G5: the listener's peer really ran this exact session, once. */
+/* G2 and G5 in pieces: the listener's peer ran this exact session unless the
+   PSK is revealed and both of its signatures could be forged; and no two
+   listener sessions share keys. */
 
-lemma agreement_listener:
-  "All L C kc kl #i. CommitL(L, C, kc, kl) @ #i ==>
-     ( (Ex #j. RunningC(C, L, kc, kl) @ #j & #j < #i)
-       & not (Ex L2 C2 #i2. CommitL(L2, C2, kc, kl) @ #i2 & not (#i2 = #i)) )
-     | ( (Ex #p. RevPSK(L) @ #p)
-       & ((Ex #r. RevC(C) @ #r & #r < #i) | (Ex #b. BrokenE() @ #b))
-       & ((Ex #r. RevC(C) @ #r & #r < #i) | (Ex #b. BrokenD() @ #b)) )"
+lemma al_psk [reuse]:
+  "All L C kc kl #i. CommitL(L, C, kc, kl) @ #i & not (Ex #p. RevPSK(L) @ #p)
+     ==> Ex #j. RunningC(C, L, kc, kl) @ #j & #j < #i"
 
-/* G3: the connector's peer really is the pinned listener, in this exact session, once. */
+lemma al_e [reuse]:
+  "All L C kc kl #i. CommitL(L, C, kc, kl) @ #i & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenE() @ #b)
+     ==> Ex #j. RunningC(C, L, kc, kl) @ #j & #j < #i"
 
-lemma agreement_connector:
-  "All C L kc kl #i. CommitC(C, L, kc, kl) @ #i ==>
-     ( (Ex #j. RunningL(L, C, kc, kl) @ #j & #j < #i)
-       & not (Ex C2 L2 #i2. CommitC(C2, L2, kc, kl) @ #i2 & not (#i2 = #i)) )
-     | ( (Ex #p. RevPSK(L) @ #p)
-       & ((Ex #r. RevL(L) @ #r & #r < #i) | (Ex #a. BrokenX() @ #a))
-       & ((Ex #r. RevL(L) @ #r & #r < #i) | (Ex #b. BrokenK() @ #b))
-       & ((Ex #r. RevL(L) @ #r & #r < #i) | (Ex #d. BrokenM() @ #d)) )"
+lemma al_d [reuse]:
+  "All L C kc kl #i. CommitL(L, C, kc, kl) @ #i & not (Ex #r. RevC(C) @ #r & #r < #i) & not (Ex #b. BrokenD() @ #b)
+     ==> Ex #j. RunningC(C, L, kc, kl) @ #j & #j < #i"
+
+lemma al_unique [reuse]:
+  "All L C L2 C2 kc kl #i #i2. CommitL(L, C, kc, kl) @ #i & CommitL(L2, C2, kc, kl) @ #i2 ==> #i = #i2"
+
+/* G3 in pieces: the connector's peer is the pinned listener in this exact
+   session unless the PSK is revealed and each static input is available
+   (taken before the session or its primitive broken); and no two connector
+   sessions share keys. */
+
+lemma ac_psk [reuse]:
+  "All C L kc kl #i. CommitC(C, L, kc, kl) @ #i & not (Ex #p. RevPSK(L) @ #p)
+     ==> Ex #j. RunningL(L, C, kc, kl) @ #j & #j < #i"
+
+lemma ac_x [reuse]:
+  "All C L kc kl #i. CommitC(C, L, kc, kl) @ #i & not (Ex #r. RevL(L) @ #r & #r < #i)
+     & not (Ex #b. BrokenX() @ #b) ==> Ex #j. RunningL(L, C, kc, kl) @ #j & #j < #i"
+
+lemma ac_k [reuse]:
+  "All C L kc kl #i. CommitC(C, L, kc, kl) @ #i & not (Ex #r. RevL(L) @ #r & #r < #i)
+     & not (Ex #b. BrokenK() @ #b) ==> Ex #j. RunningL(L, C, kc, kl) @ #j & #j < #i"
+
+lemma ac_m [reuse]:
+  "All C L kc kl #i. CommitC(C, L, kc, kl) @ #i & not (Ex #r. RevL(L) @ #r & #r < #i)
+     & not (Ex #b. BrokenM() @ #b) ==> Ex #j. RunningL(L, C, kc, kl) @ #j & #j < #i"
+
+lemma ac_unique [reuse]:
+  "All C L C2 L2 kc kl #i #i2. CommitC(C, L, kc, kl) @ #i & CommitC(C2, L2, kc, kl) @ #i2 ==> #i = #i2"
+
+/* The goals G1 to G5 as single statements follow from the pieces above by
+   propositional logic, so they are not separate lemmas. Write P for "the PSK
+   of L is revealed", Fe and Fd for "C's key was revealed before #i, or Ed25519
+   (ML-DSA-87) is broken", Rb for "L's key was revealed before #i", R for "L's
+   key is revealed at some point", and X, K, M, H for "that primitive is
+   broken".
+
+   secrecy_listener: SessionKeyL(L, C, kc, kl) @ #i & K(kc) @ #j implies
+     P & ((Fe & Fd) | (X & K & H & (R | M))).
+     P is sl_psk. If not Fe, sl_x_e, sl_k_e, sl_h_e, sl_m_e give X, K, H, and
+     R | M; if not Fd, the _d lemmas give the same.
+
+   secrecy_connector: SessionKeyC(C, L, kc, kl) @ #i & K(kc) @ #j implies
+     P & (((Rb | X) & (Rb | K) & (Rb | M)) | (X & K & H & (R | M))).
+     P is sc_psk. If Rb, the first branch holds. Otherwise sc_x and sc_k give X
+     and K; if M, the first branch holds; if not M, sc_h gives H and sc_m
+     gives R, so the second holds.
+
+   agreement_listener: CommitL(L, C, kc, kl) @ #i implies a matching earlier
+     RunningC(C, L, kc, kl) and no other CommitL with the same keys, unless
+     P & Fe & Fd. Uniqueness is al_unique; the matching run follows from
+     al_psk when not P, al_e when not Fe, and al_d when not Fd.
+
+   agreement_connector: CommitC(C, L, kc, kl) @ #i implies a matching earlier
+     RunningL(L, C, kc, kl) and no other CommitC with the same keys, unless
+     P & (Rb | X) & (Rb | K) & (Rb | M). Uniqueness is ac_unique; the matching
+     run follows from ac_psk when not P, and from ac_x, ac_k, ac_m when not Rb
+     and the matching primitive is not broken. */
 
 end

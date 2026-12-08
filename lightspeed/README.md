@@ -29,7 +29,7 @@ bash lightspeed/review.sh
 
 That script does two things.
 
-1. It runs `tests/test_review.py`. Those tests are the file-seal claims: the right keys restore the bytes, a second seal is different, the shared key and the private key stay out of the file, and a wrong key, a flipped byte, a renamed file, a changed mixer prime, a truncated file, and an empty shared key are refused.
+1. It runs `tests/test_review.py`. Those tests are the file-seal claims: the right keys restore the bytes, a second seal is different, the shared key and the private key stay out of the file, and a wrong key, a flipped byte, a renamed file, a version 1 file, a truncated file, and an empty shared key are refused.
 2. It opens the public fixture `examples/fixtures/Untitled Design (7) (1).png.ed` with `examples/fixtures/encrydecry-keys to test.txt` and checks the plaintext against `examples/fixtures/decryptedpng.png`.
 
 A matching decrypt is only the first claim. The script is not finished until the review tests pass as well.
@@ -61,7 +61,7 @@ Read these before treating a passing run as a security result.
 
 A `.ed` file hides its bytes from someone who lacks either the private key or the shared key. Changing the ciphertext, the tag, the encapsulated key, the ephemeral X25519 public key, the wrapped seed, the salt, the nonce, the stored file name, or a mixer parameter that changes the transcript makes `open_file` reject the file.
 
-That claim uses ML-KEM-768, X25519, HKDF-SHA256, and AES-256-GCM from their libraries. The curve walk, braid, 6-node graph, and Calabi-Yau fold only mix a 32-byte seed. They are not a hardness assumption. SIKE is not used.
+That claim uses ML-KEM-768, X25519, HKDF-SHA256, and AES-256-GCM from their libraries. The seed is wrapped directly. There is no mixer and no extra hardness assumption. SIKE is not used. Containers are version 2.
 
 The fixtures are public test data. The shared key in the fixture file is the short phrase `mysecretkey2`. Guessing that phrase breaks the phrase. It does not break the construction. Do not reuse these keys.
 

@@ -16,3 +16,6 @@ venv/
 .mypy_cache/
 .ruff_cache/
 .DS_Store
+formal/out*/
+rust/target/
+audit/evidence/
